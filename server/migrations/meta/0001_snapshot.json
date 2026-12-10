@@ -1,0 +1,1341 @@
+{
+  "id": "f2f6e75d-e8b8-49ed-af30-d1fe1fb18528",
+  "prevId": "fe8a5f03-3ec3-431a-86c6-55948844b512",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "museum.admin_bootstrap": {
+      "name": "admin_bootstrap",
+      "schema": "museum",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "first_admin_user_id": {
+          "name": "first_admin_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "protected_at": {
+          "name": "protected_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "admin_bootstrap_singleton": {
+          "name": "admin_bootstrap_singleton",
+          "value": "\"museum\".\"admin_bootstrap\".\"id\" = 1"
+        },
+        "admin_bootstrap_claim": {
+          "name": "admin_bootstrap_claim",
+          "value": "(\"museum\".\"admin_bootstrap\".\"first_admin_user_id\" is null) = (\"museum\".\"admin_bootstrap\".\"claimed_at\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.auth_rate_limits": {
+      "name": "auth_rate_limits",
+      "schema": "museum",
+      "columns": {
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key_digest": {
+          "name": "key_digest",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_start": {
+          "name": "window_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hits": {
+          "name": "hits",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "auth_rate_limits_expiry_idx": {
+          "name": "auth_rate_limits_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "auth_rate_limits_action_key_digest_window_start_pk": {
+          "name": "auth_rate_limits_action_key_digest_window_start_pk",
+          "columns": [
+            "action",
+            "key_digest",
+            "window_start"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "auth_rate_limits_values": {
+          "name": "auth_rate_limits_values",
+          "value": "\n    char_length(\"museum\".\"auth_rate_limits\".\"action\") between 1 and 80 and octet_length(\"museum\".\"auth_rate_limits\".\"key_digest\") = 32\n    and \"museum\".\"auth_rate_limits\".\"hits\" > 0 and \"museum\".\"auth_rate_limits\".\"expires_at\" > \"museum\".\"auth_rate_limits\".\"window_start\"\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.mail_outbox": {
+      "name": "mail_outbox",
+      "schema": "museum",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "token_id": {
+          "name": "token_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "mail_outbox_status",
+          "typeSchema": "museum",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "ciphertext": {
+          "name": "ciphertext",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "key_version": {
+          "name": "key_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attempt_count": {
+          "name": "attempt_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "lease_id": {
+          "name": "lease_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_expires_at": {
+          "name": "lease_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "mail_outbox_pending_idx": {
+          "name": "mail_outbox_pending_idx",
+          "columns": [
+            {
+              "expression": "next_attempt_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"museum\".\"mail_outbox\".\"status\" = 'pending'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mail_outbox_token_id_user_tokens_id_fk": {
+          "name": "mail_outbox_token_id_user_tokens_id_fk",
+          "tableFrom": "mail_outbox",
+          "tableTo": "user_tokens",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "token_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "mail_outbox_token_unique": {
+          "name": "mail_outbox_token_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "mail_outbox_state": {
+          "name": "mail_outbox_state",
+          "value": "\n    (\"museum\".\"mail_outbox\".\"status\" = 'pending' and \"museum\".\"mail_outbox\".\"completed_at\" is null and \"museum\".\"mail_outbox\".\"ciphertext\" is not null\n      and \"museum\".\"mail_outbox\".\"key_version\" is not null and \"museum\".\"mail_outbox\".\"key_version\" > 0 and octet_length(\"museum\".\"mail_outbox\".\"ciphertext\") >= 29)\n    or (\"museum\".\"mail_outbox\".\"status\" <> 'pending' and \"museum\".\"mail_outbox\".\"completed_at\" is not null\n      and \"museum\".\"mail_outbox\".\"ciphertext\" is null and \"museum\".\"mail_outbox\".\"key_version\" is null and \"museum\".\"mail_outbox\".\"lease_id\" is null)\n  "
+        },
+        "mail_outbox_lease": {
+          "name": "mail_outbox_lease",
+          "value": "(\"museum\".\"mail_outbox\".\"lease_id\" is null) = (\"museum\".\"mail_outbox\".\"lease_expires_at\" is null)"
+        },
+        "mail_outbox_attempts_nonnegative": {
+          "name": "mail_outbox_attempts_nonnegative",
+          "value": "\"museum\".\"mail_outbox\".\"attempt_count\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.mfa_recovery_codes": {
+      "name": "mfa_recovery_codes",
+      "schema": "museum",
+      "columns": {
+        "factor_id": {
+          "name": "factor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "digest": {
+          "name": "digest",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "mfa_recovery_codes_factor_id_mfa_totp_id_fk": {
+          "name": "mfa_recovery_codes_factor_id_mfa_totp_id_fk",
+          "tableFrom": "mfa_recovery_codes",
+          "tableTo": "mfa_totp",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "factor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "mfa_recovery_codes_factor_id_digest_pk": {
+          "name": "mfa_recovery_codes_factor_id_digest_pk",
+          "columns": [
+            "factor_id",
+            "digest"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mfa_recovery_code_digest_size": {
+          "name": "mfa_recovery_code_digest_size",
+          "value": "octet_length(\"museum\".\"mfa_recovery_codes\".\"digest\") = 32"
+        },
+        "mfa_recovery_code_consumed_at": {
+          "name": "mfa_recovery_code_consumed_at",
+          "value": "\"museum\".\"mfa_recovery_codes\".\"consumed_at\" >= \"museum\".\"mfa_recovery_codes\".\"created_at\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.mfa_recovery_grants": {
+      "name": "mfa_recovery_grants",
+      "schema": "museum",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "approved_by_user_id": {
+          "name": "approved_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "method": {
+          "name": "method",
+          "type": "mfa_recovery_method",
+          "typeSchema": "museum",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "mfa_recovery_grants_one_open_idx": {
+          "name": "mfa_recovery_grants_one_open_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"museum\".\"mfa_recovery_grants\".\"consumed_at\" is null and \"museum\".\"mfa_recovery_grants\".\"revoked_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mfa_recovery_grants_user_idx": {
+          "name": "mfa_recovery_grants_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mfa_recovery_grants_approver_idx": {
+          "name": "mfa_recovery_grants_approver_idx",
+          "columns": [
+            {
+              "expression": "approved_by_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mfa_recovery_grants_expiry_idx": {
+          "name": "mfa_recovery_grants_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mfa_recovery_grants_user_id_users_id_fk": {
+          "name": "mfa_recovery_grants_user_id_users_id_fk",
+          "tableFrom": "mfa_recovery_grants",
+          "tableTo": "users",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "mfa_recovery_grants_approved_by_user_id_users_id_fk": {
+          "name": "mfa_recovery_grants_approved_by_user_id_users_id_fk",
+          "tableFrom": "mfa_recovery_grants",
+          "tableTo": "users",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "approved_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mfa_recovery_grant_approver": {
+          "name": "mfa_recovery_grant_approver",
+          "value": "\n    (\"museum\".\"mfa_recovery_grants\".\"method\" = 'offline' and \"museum\".\"mfa_recovery_grants\".\"approved_by_user_id\" is null)\n    or (\"museum\".\"mfa_recovery_grants\".\"method\" = 'identity_verified_by_admin' and \"museum\".\"mfa_recovery_grants\".\"approved_by_user_id\" is not null\n      and \"museum\".\"mfa_recovery_grants\".\"approved_by_user_id\" <> \"museum\".\"mfa_recovery_grants\".\"user_id\")\n  "
+        },
+        "mfa_recovery_grant_lifetime": {
+          "name": "mfa_recovery_grant_lifetime",
+          "value": "\n    \"museum\".\"mfa_recovery_grants\".\"expires_at\" > \"museum\".\"mfa_recovery_grants\".\"created_at\"\n    and (\"museum\".\"mfa_recovery_grants\".\"consumed_at\" is null or \"museum\".\"mfa_recovery_grants\".\"consumed_at\" >= \"museum\".\"mfa_recovery_grants\".\"created_at\" and \"museum\".\"mfa_recovery_grants\".\"consumed_at\" < \"museum\".\"mfa_recovery_grants\".\"expires_at\")\n    and (\"museum\".\"mfa_recovery_grants\".\"revoked_at\" is null or \"museum\".\"mfa_recovery_grants\".\"revoked_at\" >= \"museum\".\"mfa_recovery_grants\".\"created_at\")\n    and (\"museum\".\"mfa_recovery_grants\".\"consumed_at\" is null or \"museum\".\"mfa_recovery_grants\".\"revoked_at\" is null)\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.mfa_totp": {
+      "name": "mfa_totp",
+      "schema": "museum",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ciphertext": {
+          "name": "ciphertext",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key_version": {
+          "name": "key_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_used_step": {
+          "name": "last_used_step",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "mfa_totp_user_id_users_id_fk": {
+          "name": "mfa_totp_user_id_users_id_fk",
+          "tableFrom": "mfa_totp",
+          "tableTo": "users",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "mfa_totp_user_unique": {
+          "name": "mfa_totp_user_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "mfa_totp_secret_envelope": {
+          "name": "mfa_totp_secret_envelope",
+          "value": "\"museum\".\"mfa_totp\".\"key_version\" > 0 and octet_length(\"museum\".\"mfa_totp\".\"ciphertext\") >= 29"
+        },
+        "mfa_totp_step_nonnegative": {
+          "name": "mfa_totp_step_nonnegative",
+          "value": "\"museum\".\"mfa_totp\".\"last_used_step\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.mfa_totp_enrollments": {
+      "name": "mfa_totp_enrollments",
+      "schema": "museum",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ciphertext": {
+          "name": "ciphertext",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key_version": {
+          "name": "key_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "mfa_totp_enrollment_session_idx": {
+          "name": "mfa_totp_enrollment_session_idx",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mfa_totp_enrollment_expiry_idx": {
+          "name": "mfa_totp_enrollment_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mfa_totp_enrollment_session_user_fk": {
+          "name": "mfa_totp_enrollment_session_user_fk",
+          "tableFrom": "mfa_totp_enrollments",
+          "tableTo": "sessions",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "session_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "id",
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mfa_totp_enrollment_envelope": {
+          "name": "mfa_totp_enrollment_envelope",
+          "value": "\"museum\".\"mfa_totp_enrollments\".\"key_version\" > 0 and octet_length(\"museum\".\"mfa_totp_enrollments\".\"ciphertext\") >= 29"
+        },
+        "mfa_totp_enrollment_lifetime": {
+          "name": "mfa_totp_enrollment_lifetime",
+          "value": "\"museum\".\"mfa_totp_enrollments\".\"expires_at\" > \"museum\".\"mfa_totp_enrollments\".\"created_at\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.security_events": {
+      "name": "security_events",
+      "schema": "museum",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_user_id": {
+          "name": "target_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "security_events_time_idx": {
+          "name": "security_events_time_idx",
+          "columns": [
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "security_events_target_time_idx": {
+          "name": "security_events_target_time_idx",
+          "columns": [
+            {
+              "expression": "target_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "security_events_actor_idx": {
+          "name": "security_events_actor_idx",
+          "columns": [
+            {
+              "expression": "actor_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "security_events_actor_user_id_users_id_fk": {
+          "name": "security_events_actor_user_id_users_id_fk",
+          "tableFrom": "security_events",
+          "tableTo": "users",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "actor_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "security_events_target_user_id_users_id_fk": {
+          "name": "security_events_target_user_id_users_id_fk",
+          "tableFrom": "security_events",
+          "tableTo": "users",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "target_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "security_events_type_length": {
+          "name": "security_events_type_length",
+          "value": "char_length(\"museum\".\"security_events\".\"event_type\") between 1 and 80"
+        },
+        "security_events_outcome": {
+          "name": "security_events_outcome",
+          "value": "\"museum\".\"security_events\".\"outcome\" in ('success', 'denied', 'failure')"
+        },
+        "security_events_metadata": {
+          "name": "security_events_metadata",
+          "value": "jsonb_typeof(\"museum\".\"security_events\".\"metadata\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.sessions": {
+      "name": "sessions",
+      "schema": "museum",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "digest": {
+          "name": "digest",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "session_state",
+          "typeSchema": "museum",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mfa_verified_at": {
+          "name": "mfa_verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "sessions_user_active_idx": {
+          "name": "sessions_user_active_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"museum\".\"sessions\".\"revoked_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "sessions_expiry_idx": {
+          "name": "sessions_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sessions_user_id_users_id_fk": {
+          "name": "sessions_user_id_users_id_fk",
+          "tableFrom": "sessions",
+          "tableTo": "users",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sessions_digest_unique": {
+          "name": "sessions_digest_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "digest"
+          ]
+        },
+        "sessions_id_user_unique": {
+          "name": "sessions_id_user_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "sessions_digest_size": {
+          "name": "sessions_digest_size",
+          "value": "octet_length(\"museum\".\"sessions\".\"digest\") = 32"
+        },
+        "sessions_lifetime": {
+          "name": "sessions_lifetime",
+          "value": "\n    \"museum\".\"sessions\".\"expires_at\" > \"museum\".\"sessions\".\"created_at\"\n    and \"museum\".\"sessions\".\"last_seen_at\" >= \"museum\".\"sessions\".\"created_at\" and \"museum\".\"sessions\".\"last_seen_at\" < \"museum\".\"sessions\".\"expires_at\"\n    and (\"museum\".\"sessions\".\"revoked_at\" is null or \"museum\".\"sessions\".\"revoked_at\" >= \"museum\".\"sessions\".\"created_at\")\n    and (\"museum\".\"sessions\".\"mfa_verified_at\" is null or\n      (\"museum\".\"sessions\".\"state\" = 'authenticated' and \"museum\".\"sessions\".\"mfa_verified_at\" >= \"museum\".\"sessions\".\"created_at\"\n        and \"museum\".\"sessions\".\"mfa_verified_at\" < \"museum\".\"sessions\".\"expires_at\"))\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.user_tokens": {
+      "name": "user_tokens",
+      "schema": "museum",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purpose": {
+          "name": "purpose",
+          "type": "user_token_purpose",
+          "typeSchema": "museum",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "digest": {
+          "name": "digest",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "user_tokens_user_purpose_idx": {
+          "name": "user_tokens_user_purpose_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "purpose",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "user_tokens_expiry_idx": {
+          "name": "user_tokens_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "user_tokens_user_id_users_id_fk": {
+          "name": "user_tokens_user_id_users_id_fk",
+          "tableFrom": "user_tokens",
+          "tableTo": "users",
+          "schemaTo": "museum",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "user_tokens_digest_unique": {
+          "name": "user_tokens_digest_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "digest"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "user_tokens_digest_size": {
+          "name": "user_tokens_digest_size",
+          "value": "octet_length(\"museum\".\"user_tokens\".\"digest\") = 32"
+        },
+        "user_tokens_lifetime": {
+          "name": "user_tokens_lifetime",
+          "value": "\n    \"museum\".\"user_tokens\".\"expires_at\" > \"museum\".\"user_tokens\".\"created_at\"\n    and (\"museum\".\"user_tokens\".\"consumed_at\" is null or \"museum\".\"user_tokens\".\"consumed_at\" >= \"museum\".\"user_tokens\".\"created_at\" and \"museum\".\"user_tokens\".\"consumed_at\" < \"museum\".\"user_tokens\".\"expires_at\")\n    and (\"museum\".\"user_tokens\".\"revoked_at\" is null or \"museum\".\"user_tokens\".\"revoked_at\" >= \"museum\".\"user_tokens\".\"created_at\")\n    and (\"museum\".\"user_tokens\".\"consumed_at\" is null or \"museum\".\"user_tokens\".\"revoked_at\" is null)\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "museum.users": {
+      "name": "users",
+      "schema": "museum",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email_key": {
+          "name": "email_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "generated": {
+            "as": "lower(btrim(\"email\"))",
+            "type": "stored"
+          }
+        },
+        "display_name": {
+          "name": "display_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "role": {
+          "name": "role",
+          "type": "user_role",
+          "typeSchema": "museum",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'user'"
+        },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "email_verified_at": {
+          "name": "email_verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "blocked_at": {
+          "name": "blocked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "users_created_id_idx": {
+          "name": "users_created_id_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_email_key_unique": {
+          "name": "users_email_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "users_email_length": {
+          "name": "users_email_length",
+          "value": "\"museum\".\"users\".\"email\" = btrim(\"museum\".\"users\".\"email\") and octet_length(\"museum\".\"users\".\"email\") between 3 and 254"
+        },
+        "users_email_no_whitespace_or_controls": {
+          "name": "users_email_no_whitespace_or_controls",
+          "value": "\"museum\".\"users\".\"email\" COLLATE \"C\" !~ U&'[\\0001-\\0020\\007F-\\009F\\00A0\\1680\\2000-\\200A\\2028\\2029\\202F\\205F\\3000\\FEFF]'"
+        },
+        "users_display_name_length": {
+          "name": "users_display_name_length",
+          "value": "\"museum\".\"users\".\"display_name\" = btrim(\"museum\".\"users\".\"display_name\") and char_length(\"museum\".\"users\".\"display_name\") between 1 and 80"
+        },
+        "users_activation_state": {
+          "name": "users_activation_state",
+          "value": "\n    (\"museum\".\"users\".\"email_verified_at\" is null and \"museum\".\"users\".\"password_hash\" is null and \"museum\".\"users\".\"role\" = 'user')\n    or (\"museum\".\"users\".\"email_verified_at\" is not null and \"museum\".\"users\".\"password_hash\" is not null\n      and \"museum\".\"users\".\"password_hash\" <> '' and \"museum\".\"users\".\"display_name\" is not null)\n  "
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "museum.mail_outbox_status": {
+      "name": "mail_outbox_status",
+      "schema": "museum",
+      "values": [
+        "pending",
+        "sent",
+        "discarded"
+      ]
+    },
+    "museum.mfa_recovery_method": {
+      "name": "mfa_recovery_method",
+      "schema": "museum",
+      "values": [
+        "identity_verified_by_admin",
+        "offline"
+      ]
+    },
+    "museum.session_state": {
+      "name": "session_state",
+      "schema": "museum",
+      "values": [
+        "mfa_pending",
+        "mfa_recovery",
+        "authenticated"
+      ]
+    },
+    "museum.user_role": {
+      "name": "user_role",
+      "schema": "museum",
+      "values": [
+        "user",
+        "editor",
+        "admin"
+      ]
+    },
+    "museum.user_token_purpose": {
+      "name": "user_token_purpose",
+      "schema": "museum",
+      "values": [
+        "verify_email",
+        "reset_password"
+      ]
+    }
+  },
+  "schemas": {
+    "museum": "museum"
+  },
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

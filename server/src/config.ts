@@ -1,6 +1,6 @@
 import { isIP } from 'node:net'
 
-type Environment = Readonly<Record<string, string | undefined>>
+export type Environment = Readonly<Record<string, string | undefined>>
 
 export class ConfigError extends Error {}
 

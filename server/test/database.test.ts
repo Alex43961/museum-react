@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildApp } from '../src/app.js'
+import { applyMigrations, MigrationError } from '../src/db/migrations.js'
+import { verifyAuthSchema } from './auth-schema.js'
 import { withDockerRun } from './docker-run.js'
 import { createIsolatedPostgres } from './postgres.js'
 
 const migrationCli = fileURLToPath(new URL('../src/db/migrate.js', import.meta.url))
 const migrationAssets = new URL('../migrations/', import.meta.url)
+const history = 'select hash, created_at from drizzle.__drizzle_migrations order by id'
 
 async function runMigration(databaseUrl: string, signal: AbortSignal) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -88,7 +93,6 @@ async function verifyMigrations(
   }
 
   assert.deepEqual((await client.query(schemas)).rows, [{ nspname: 'drizzle' }, { nspname: 'museum' }])
-  const history = 'select hash, created_at from drizzle.__drizzle_migrations order by id'
   assert.deepEqual((await client.query(history)).rows, expected)
   await confirmTarget()
   assert.equal((await runMigration(databaseUrl, signal)).code, 0)
@@ -130,11 +134,73 @@ test('clean PostgreSQL applies pending migrations exactly once under parallel CL
       const app = buildApp(postgres.databaseUrl)
       try {
         await verifyMigrations(postgres, app, signal)
+        await t.test('auth schema enforces role and one-time credential invariants', async () => {
+          await verifyAuthSchema(postgres)
+        })
       } finally {
         await app.close()
       }
     } finally {
       await postgres.client.end()
+    }
+  })
+})
+
+test('upgrading from 0000 preserves data and a failed batch rolls back schema and history', { timeout: 90_000 }, async (t) => {
+  const report = (message: string) => t.diagnostic(message)
+  await withDockerRun(t.signal, report, async (run, signal) => {
+    const { client, databaseUrl, confirmTarget } = await createIsolatedPostgres(run, signal, report)
+    try {
+      const directory = await mkdtemp(join(tmpdir(), 'museum-migration-test-'))
+      try {
+        const assets = new URL('./', pathToFileURL(join(directory, '_')))
+        const journalPath = new URL('meta/_journal.json', assets)
+        const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrationAssets), 'utf8'))
+        assert.equal(journal.entries.length, 2)
+        await mkdir(new URL('meta/', assets))
+        for (const { tag } of journal.entries) {
+          await copyFile(new URL(`${tag}.sql`, migrationAssets), new URL(`${tag}.sql`, assets))
+        }
+        const expected = await expectedMigrationHistory()
+        await writeFile(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, 1) }))
+        await confirmTarget()
+        await applyMigrations(databaseUrl, assets)
+        assert.deepEqual((await client.query(history)).rows, expected.slice(0, 1))
+
+        await client.query('create table museum.migration_fixture (id integer primary key, note text not null)')
+        await client.query("insert into museum.migration_fixture values (1, 'preserve this row')")
+        const readFixture = 'select id, note from museum.migration_fixture'
+        const existingRows = (await client.query(readFixture)).rows
+
+        const broken = { ...journal.entries[1], idx: 2, when: journal.entries[1].when + 1, tag: '0002_test_failure' }
+        await writeFile(new URL(`${broken.tag}.sql`, assets), `
+          create table museum.rollback_fixture (id integer);
+          --> statement-breakpoint
+          insert into museum.missing_fixture values (1);
+        `)
+        await writeFile(journalPath, JSON.stringify({ ...journal, entries: [...journal.entries, broken] }))
+        await assert.rejects(applyMigrations(databaseUrl, assets), (error) =>
+          error instanceof MigrationError &&
+          error.message === 'Could not read and apply migration files: relation does not exist (42P01).')
+        const schemaObjects = `select to_regclass('museum.users') as users,
+          to_regclass('museum.rollback_fixture') as rollback_fixture,
+          to_regprocedure('museum.keep_session_revocation()') as revocation_function`
+        assert.deepEqual((await client.query(schemaObjects)).rows, [
+          { users: null, rollback_fixture: null, revocation_function: null },
+        ])
+        assert.deepEqual((await client.query(history)).rows, expected.slice(0, 1))
+        assert.deepEqual((await client.query(readFixture)).rows, existingRows)
+
+        await writeFile(journalPath, JSON.stringify(journal))
+        await applyMigrations(databaseUrl, assets)
+        assert.deepEqual((await client.query(history)).rows, expected)
+        assert.deepEqual((await client.query(readFixture)).rows, existingRows)
+        assert.deepEqual((await client.query('select id from museum.admin_bootstrap')).rows, [{ id: 1 }])
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    } finally {
+      await client.end()
     }
   })
 })

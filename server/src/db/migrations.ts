@@ -6,13 +6,12 @@ import pg from 'pg'
 import { describeDatabaseError } from './diagnostics.js'
 
 const migrationsUrl = new URL('../../migrations/', import.meta.url)
-const migrationsFolder = fileURLToPath(migrationsUrl)
 
 export class MigrationError extends Error {}
 
-export async function applyMigrations(databaseUrl: string): Promise<void> {
+export async function applyMigrations(databaseUrl: string, directory = migrationsUrl): Promise<void> {
   try {
-    await access(new URL('meta/_journal.json', migrationsUrl))
+    await access(new URL('meta/_journal.json', directory))
   } catch (error) {
     throw new MigrationError(`Cannot access migration journal in the server build: ${describeDatabaseError(error)}.`)
   }
@@ -27,7 +26,7 @@ export async function applyMigrations(databaseUrl: string): Promise<void> {
     await client.query("SET lock_timeout = '15s'")
     await client.query('SELECT pg_advisory_lock(613187, 1)')
     phase = 'read and apply migration files'
-    await migrate(drizzle(client), { migrationsFolder })
+    await migrate(drizzle(client), { migrationsFolder: fileURLToPath(directory) })
   } catch (error) {
     await client.end().catch(() => {})
     throw new MigrationError(`Could not ${phase}: ${describeDatabaseError(error)}.`)
