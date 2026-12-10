@@ -11,6 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+*.env
+*.env.*
+!/server/.env.example
+/server/.docker-test-runs/
 
 # Editor directories and files
 .vscode/*

@@ -1,75 +1,59 @@
-# React + TypeScript + Vite
+# museum-react
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Портфолио-проект сайта «Історико-краєзнавчий музей міста Павлограда». Клиентский прототип на React и TypeScript показывает публичные страницы и редактор статьи. Принят первый серверный этап: Fastify, PostgreSQL, миграции и проверки состояния. Клиент пока работает с локальными данными; аккаунты, сессии и разграничение доступа относятся к следующему этапу.
 
-Currently, two official plugins are available:
+## Окружение и установка
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Node.js 24 и npm. Проверенная среда: Node.js `24.23.0`, npm `11.21.3`.
+- Для локальной БД и интеграционных тестов — локальный Docker с Linux-контейнерами. Для постоянных dev/test-сервисов нужен также Docker Compose. Проверены Docker CLI `29.10.1` и Compose `5.8.1`.
 
-## React Compiler
+Команды ниже выполняются из корня проекта:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```sh
+npm ci
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Vite выведет адрес клиентского приложения. Для запуска только клиента PostgreSQL не нужна.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Локальный сервер и миграции
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```sh
+npm run server:db:init
+npm run server:db:up
+npm run server:build
+npm run server:db:migrate
+npm run server:start
 ```
+
+`server:db:init` создаёт `server/.env.postgres.local` с отдельными случайными паролями для dev и ручного test и не перезаписывает существующий файл. Добавлять его в Git нельзя. Переменные описаны в [`server/.env.example`](server/.env.example). На Windows проверьте ACL файла перед использованием локальных секретов.
+
+`server:db:up` запускает постоянную dev-БД на `127.0.0.1:55432`. Команды `server:db:test:up` и `server:db:test:stop` управляют отдельной постоянной БД для ручной проверки на `127.0.0.1:55433`. Перед миграцией проверьте цель: без явно заданного `DATABASE_URL` миграции идут в dev-БД; заданный URL имеет приоритет. Новые SQL-миграции после изменения схемы генерирует `npm run server:db:generate`; перед применением заново выполните `npm run server:build`.
+
+По умолчанию сервер слушает `http://127.0.0.1:3001`. `GET /health/live` проверяет HTTP-сервер, `GET /health/ready` проверяет соединение с PostgreSQL и возвращает `503` при недоступности БД. Для остановки сервера используйте `Ctrl+C` в его терминале, затем `npm run server:db:stop`. Команды остановки Compose сохраняют именованные тома.
+
+## Проверки
+
+| Команда | Назначение |
+|---|---|
+| `npm run server:test` | Серверные тесты без Docker. |
+| `npm run server:test:db` | Интеграционные тесты миграций и жизненного цикла Docker. |
+| `npm run server:test:all` | Полный серверный набор тестов. |
+| `npm run server:typecheck` | Проверка типов сервера без генерации файлов. |
+| `npm run server:build` | Сборка сервера и копирование SQL-миграций. |
+| `npm run lint` | Проверка ESLint. |
+| `npm run build` | Сборка frontend. |
+
+Интеграционные тесты требуют локально загруженный образ PostgreSQL с точным digest из `compose.yaml`. Перед первым запуском загрузите его командой `docker pull`, передав полное значение поля `image` из этого файла. Тесты не подтягивают образ автоматически и не используют `db` или `db-test`.
+
+## Восстановление временных ресурсов Docker
+
+Идентификатор запуска напечатан в диагностике теста и указан в имени записи `server/.docker-test-runs/<run-id>.json`. Если тест завершился аварийно и штатная очистка не сработала, дождитесь завершения процесса и выполните для **этого** запуска:
+
+```text
+npm run server:test:db:cleanup -- <run-id>
+```
+
+Команда использует собранный CLI из `server/dist`; если сборки нет, сначала выполните `npm run server:build`. При несовпадении движка или владения ресурсами команда откажется удалять их. Если создание ресурса осталось неподтверждённым и ресурс так и не появился, повтор команды может не помочь: оставьте ресурсы для адресной проверки. Не применяйте глобальную очистку Docker или команды, удаляющие тома Compose.
+
+Подробности: [архитектура](docs/ARCHITECTURE.md), [результаты аудита](docs/PROGRESS.md), [открытые задачи](docs/TASKS.md).

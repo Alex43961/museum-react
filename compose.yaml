@@ -1,0 +1,36 @@
+name: museum-react-stage1
+
+x-postgres: &postgres
+  image: postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+  healthcheck:
+    test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: museum_react_dev
+      POSTGRES_USER: museum_react_dev
+      POSTGRES_PASSWORD: ${MUSEUM_DEV_DB_PASSWORD:?Set MUSEUM_DEV_DB_PASSWORD in server/.env.postgres.local}
+    ports:
+      - '127.0.0.1:55432:5432'
+    volumes:
+      - dev-data:/var/lib/postgresql/data
+
+  db-test:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: museum_react_test
+      POSTGRES_USER: museum_react_test
+      POSTGRES_PASSWORD: ${MUSEUM_TEST_DB_PASSWORD:?Set MUSEUM_TEST_DB_PASSWORD in server/.env.postgres.local}
+    ports:
+      - '127.0.0.1:55433:5432'
+    volumes:
+      - test-data:/var/lib/postgresql/data
+
+volumes:
+  dev-data:
+  test-data:
