@@ -1,12 +1,15 @@
 import { buildApp } from './app.js'
-import { readAuthConfig } from './auth-config.js'
+import { createSmtpDelivery } from './auth/smtp.js'
+import { readAuthConfig, readAuthMailConfig } from './auth-config.js'
 import { ConfigError, readServerConfig } from './config.js'
 import { registerShutdown } from './shutdown.js'
 
 async function start() {
   const { databaseUrl, ...address } = readServerConfig(process.env)
-  readAuthConfig(process.env)
-  const app = buildApp(databaseUrl)
+  const mail = readAuthMailConfig(process.env, readAuthConfig(process.env))
+  const app = buildApp(databaseUrl, {
+    auth: mail && { config: mail.auth, delivery: createSmtpDelivery(mail.smtp) },
+  })
   const stop = registerShutdown(() => app.close())
 
   try {

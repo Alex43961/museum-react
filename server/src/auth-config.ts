@@ -1,3 +1,6 @@
+import { isIP } from 'node:net'
+import { isValidEmail } from './auth/identity.js'
+import type { SmtpSettings } from './auth/smtp.js'
 import { ConfigError, type Environment } from './config.js'
 
 const day = 24 * 60 * 60
@@ -61,14 +64,19 @@ export function readAuthConfig(env: Environment) {
   const privilegedIdle = seconds('PRIVILEGED_SESSION_IDLE', 30 * 60)
   const privilegedMax = seconds('PRIVILEGED_SESSION_MAX', 8 * 60 * 60)
   const mfaFresh = seconds('MFA_FRESH', 5 * 60)
+  const trustedProxyIp = env.AUTH_TRUSTED_PROXY_IP
 
   if (userIdle > userMax || privilegedIdle > privilegedMax || mfaFresh > privilegedMax) {
     throw new ConfigError('Session inactivity and MFA freshness must not exceed their maximum session lifetime')
+  }
+  if (trustedProxyIp !== undefined && (!isIP(trustedProxyIp) || trustedProxyIp.includes('%'))) {
+    throw new ConfigError('AUTH_TRUSTED_PROXY_IP must be a single IP address')
   }
 
   return {
     apiPrefix: '/api/v1',
     publicOrigin: readPublicOrigin(env.AUTH_PUBLIC_ORIGIN),
+    trustedProxyIp,
     cookies: { secure: true, httpOnly: true, sameSite: 'lax' } as const,
     emailVerificationSeconds: seconds('EMAIL_VERIFICATION', day),
     passwordResetSeconds: seconds('PASSWORD_RESET', 30 * 60),
@@ -91,4 +99,49 @@ export function readAuthConfig(env: Environment) {
     totpKeys: readKeyring(env, 'AUTH_TOTP'),
     mailKeys: readKeyring(env, 'AUTH_MAIL'),
   }
+}
+
+export type EnabledAuthConfig = ReturnType<typeof readAuthConfig> & {
+  publicOrigin: string
+  mailKeys: NonNullable<ReturnType<typeof readAuthConfig>['mailKeys']>
+  rateLimitSecret: Buffer
+}
+
+export function readAuthMailConfig(env: Environment, config: ReturnType<typeof readAuthConfig>) {
+  const {
+    AUTH_SMTP_HOST: host, AUTH_SMTP_SECURITY: security, AUTH_SMTP_FROM: from,
+    AUTH_SMTP_USER: user, AUTH_SMTP_PASSWORD: pass, AUTH_SMTP_PORT: rawPort,
+    AUTH_RATE_LIMIT_SECRET: encodedSecret,
+  } = env
+  if (!config.mailKeys && [host, security, from, user, pass, rawPort, encodedSecret].every((value) => value === undefined)) return
+  if (!config.publicOrigin || !config.mailKeys) {
+    throw new ConfigError('Auth mail requires AUTH_PUBLIC_ORIGIN and a configured mail keyring')
+  }
+  const rateLimitSecret = Buffer.from(encodedSecret ?? '', 'base64')
+  if (rateLimitSecret.length !== 32 || rateLimitSecret.toString('base64') !== encodedSecret) {
+    throw new ConfigError('AUTH_RATE_LIMIT_SECRET must be a canonical base64-encoded 32-byte secret')
+  }
+  const encryptionKeys = [...config.mailKeys.keys.values(), ...(config.totpKeys?.keys.values() ?? [])]
+  if (encryptionKeys.some((key) => key.equals(rateLimitSecret))) {
+    throw new ConfigError('AUTH_RATE_LIMIT_SECRET must differ from encryption keys')
+  }
+  if (!host || (!isIP(host) && (host.length > 253 ||
+    !host.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu.test(label))))) {
+    throw new ConfigError('AUTH_SMTP_HOST must be a hostname or IP address')
+  }
+  if (security !== 'tls' && security !== 'starttls' && security !== 'local') {
+    throw new ConfigError('AUTH_SMTP_SECURITY must be tls, starttls or local')
+  }
+  if (!from || !isValidEmail(from)) throw new ConfigError('AUTH_SMTP_FROM must be a valid mailbox address')
+  const port = positiveInteger(env, 'AUTH_SMTP_PORT', security === 'tls' ? 465 : security === 'starttls' ? 587 : 1025)
+  if (port > 65_535) throw new ConfigError('AUTH_SMTP_PORT must be between 1 and 65535')
+  if ((user !== undefined || pass !== undefined) && (!user || !pass || /[\r\n\0]/u.test(user))) {
+    throw new ConfigError('AUTH_SMTP_USER and AUTH_SMTP_PASSWORD must be configured together')
+  }
+  if (security === 'local' && (!['127.0.0.1', '::1'].includes(host) || user !== undefined || pass !== undefined)) {
+    throw new ConfigError('Local SMTP requires a loopback IP and no credentials')
+  }
+  const smtp: SmtpSettings = { host, port, security, from, auth: user && pass ? { user, pass } : undefined }
+  const auth: EnabledAuthConfig = { ...config, publicOrigin: config.publicOrigin, mailKeys: config.mailKeys, rateLimitSecret }
+  return { auth, smtp }
 }
