@@ -47,6 +47,15 @@ test('Argon2 capacity is bounded across hashes and verifications and recovers af
   assert.equal(await passwords.verify(password, await queued), true)
 })
 
+test('unknown login accounts consume the same Argon2 capacity as existing accounts', async () => {
+  const passwords = createPasswords(1, 0)
+  const stored = await passwords.hash(password)
+  const dummy = passwords.verifyLogin(password, null)
+  await assert.rejects(passwords.verifyLogin(password, stored), PasswordCapacityError)
+  assert.equal(await dummy, false)
+  assert.equal(await passwords.verifyLogin(password, stored), true)
+})
+
 test('mail envelopes are randomized, bound to the token record, and readable after rotating the active key', () => {
   const keys = new Map([[1, Buffer.alloc(32, 1)], [2, Buffer.alloc(32, 2)]])
   const first = createMailContent({ activeVersion: 1, keys }, 'https://museum.example.test', '/api/v1')

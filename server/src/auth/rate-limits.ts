@@ -20,6 +20,8 @@ export function createAuthRateLimits(pool: Pool, rates: ReturnType<typeof readAu
   }
 
   return {
+    loginIp: (ip: string) => hit('login:ip', ip, rates.loginPerIp),
+    loginAccount: (emailKey: string) => hit('login:account', emailKey, rates.loginPerAccount),
     mailIp: (ip: string) => hit('mail:ip', ip, rates.mailPerIp),
     mailAddress: (address: string, recovery: boolean) =>
       hit(recovery ? 'mail:reset:address' : 'mail:verify:address', address.toLowerCase(), rates.mailPerAddress),

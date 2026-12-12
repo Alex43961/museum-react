@@ -1,26 +1,35 @@
+import { isIP } from 'node:net'
 import type { Writable } from 'node:stream'
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import Fastify, { LogController } from 'fastify'
 import pg from 'pg'
 import { createAccounts } from './auth/accounts.js'
+import { canonicalIp } from './auth/identity.js'
 import { createMailContent, type MailDelivery } from './auth/mail-content.js'
 import { createMailOutbox } from './auth/outbox.js'
 import { createPasswords } from './auth/passwords.js'
 import { createAuthRateLimits } from './auth/rate-limits.js'
 import { registerAuthRoutes } from './auth/routes.js'
+import { registerSessionRoutes } from './auth/session-routes.js'
+import { createSessions } from './auth/sessions.js'
 import type { EnabledAuthConfig } from './auth-config.js'
 import { describeDatabaseError } from './db/diagnostics.js'
 
 export function buildApp(databaseUrl: string, options: {
-  auth?: { config: EnabledAuthConfig; delivery: MailDelivery }
+  auth?: { config: EnabledAuthConfig; delivery: MailDelivery; clock?: () => Date }
   logStream?: Writable
 } = {}) {
+  const proxy = options.auth?.config.trustedProxyIp
+  const trustedPeer = proxy && canonicalIp(proxy)
   const app = Fastify({
     logger: options.logStream ? { stream: options.logStream } : true,
     logController: new LogController({ disableRequestLogging: true }),
+    requestIdHeader: false,
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
-    trustProxy: options.auth?.config.trustedProxyIp ?? false,
+    trustProxy: trustedPeer
+      ? (address, hop) => hop === 0 && Boolean(isIP(address)) && !address.includes('%') && canonicalIp(address) === trustedPeer
+      : false,
   })
   const pool = new pg.Pool({
     connectionString: databaseUrl,
@@ -33,13 +42,16 @@ export function buildApp(databaseUrl: string, options: {
   const outbox = auth && (() => {
     const { config, delivery } = auth
     const mail = createMailContent(config.mailKeys, config.publicOrigin, config.apiPrefix)
+    const passwords = createPasswords()
+    const limits = createAuthRateLimits(pool, config.rateLimits, config.rateLimitSecret)
     registerAuthRoutes(app, {
       prefix: config.apiPrefix,
       origin: config.publicOrigin,
-      accounts: createAccounts(pool, config, mail, createPasswords()),
-      limits: createAuthRateLimits(pool, config.rateLimits, config.rateLimitSecret),
+      accounts: createAccounts(pool, config, mail, passwords),
+      limits,
       windowSeconds: config.rateLimits.windowSeconds,
     })
+    registerSessionRoutes(app, config, createSessions(pool, config, passwords, limits, auth.clock))
     return createMailOutbox(pool, mail, delivery, (event) => {
       if (event.state === 'sent') app.log.info(event, 'Auth mail queue')
       else app.log.warn(event, 'Auth mail queue')

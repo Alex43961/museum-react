@@ -44,6 +44,7 @@ export function createPasswords(concurrency = 2, queueLimit = 8) {
     !Number.isSafeInteger(queueLimit) || queueLimit < 0) throw new RangeError('Invalid password worker limits')
   let active = 0
   const waiting: (() => void)[] = []
+  const dummy = { ...current, salt: randomBytes(16), tag: randomBytes(tagLength) }
 
   async function derive(message: string, nonce: Buffer, parameters: typeof current) {
     if (active < concurrency) {
@@ -77,6 +78,13 @@ export function createPasswords(concurrency = 2, queueLimit = 8) {
       if (!parsed || !isValidEncoding(password)) return false
       const tag = await derive(password, parsed.salt, parsed)
       return timingSafeEqual(tag, parsed.tag)
+    },
+    async verifyLogin(password: string, hash: string | null) {
+      const parsed = hash === null ? undefined : parseHash(hash)
+      const parameters = parsed ?? dummy
+      const validEncoding = isValidEncoding(password)
+      const tag = await derive(validEncoding ? password : 'invalid password input', parameters.salt, parameters)
+      return timingSafeEqual(tag, parameters.tag) && parsed !== undefined && validEncoding
     },
     needsRehash(hash: string) {
       const parsed = parseHash(hash)

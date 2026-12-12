@@ -23,3 +23,13 @@ export function createToken() {
   const bytes = randomBytes(32)
   return { text: bytes.toString('base64url'), digest: createHash('sha256').update(bytes).digest() }
 }
+
+// Accepts only addresses already validated with isIP, without IPv6 zone IDs.
+export function canonicalIp(ip: string) {
+  if (!ip.includes(':')) return ip
+  const ipv6 = new URL(`http://[${ip}]`).hostname.slice(1, -1)
+  const mapped = /^::ffff:([\da-f]+):([\da-f]+)$/u.exec(ipv6)
+  if (!mapped) return ipv6
+  const address = Number.parseInt(mapped[1], 16) * 65536 + Number.parseInt(mapped[2], 16)
+  return [24, 16, 8, 0].map((shift) => (address >>> shift) & 255).join('.')
+}

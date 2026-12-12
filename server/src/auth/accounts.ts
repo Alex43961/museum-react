@@ -1,32 +1,14 @@
-import type { Pool, PoolClient } from 'pg'
+import type { Pool } from 'pg'
 import type { readAuthConfig } from '../auth-config.js'
+import { transaction } from '../db/transaction.js'
 import { createToken } from './identity.js'
 import type { createMailContent, TokenPurpose } from './mail-content.js'
 import type { createPasswords } from './passwords.js'
+import { recordSecurityEvent } from './security-events.js'
 
 type Account = { id: string; blocked_at: Date | null; email_verified_at: Date | null }
 type IssuePurpose = 'register' | 'resend' | 'reset'
 const maxLiveTokens = 3
-
-async function transaction<T>(pool: Pool, work: (client: PoolClient) => Promise<T>) {
-  const client = await pool.connect()
-  let discard = false
-  try {
-    await client.query('begin')
-    const result = await work(client)
-    await client.query('commit')
-    return result
-  } catch (error) {
-    try {
-      await client.query('rollback')
-    } catch {
-      discard = true
-    }
-    throw error
-  } finally {
-    client.release(discard)
-  }
-}
 
 export function createAccounts(
   pool: Pool,
@@ -77,7 +59,7 @@ export function createAccounts(
       })
     },
 
-    async changePassword(purpose: TokenPurpose, digest: Buffer, password: string, displayName?: string) {
+    async changePassword(purpose: TokenPurpose, digest: Buffer, password: string, requestId: string, displayName?: string) {
       const found = await pool.query<{ user_id: string }>(`
         select token.user_id from museum.user_tokens token join museum.users account on account.id = token.user_id
         where token.digest = $1 and token.purpose = $2 and token.consumed_at is null and token.revoked_at is null
@@ -110,8 +92,10 @@ export function createAccounts(
         } else {
           await client.query('update museum.users set password_hash = $2, updated_at = statement_timestamp() where id = $1',
             [userId, hash])
-          await client.query('update museum.sessions set revoked_at = statement_timestamp() where user_id = $1 and revoked_at is null',
-            [userId])
+          const revoked = await client.query(`update museum.sessions
+            set revoked_at = greatest(created_at, statement_timestamp()) where user_id = $1 and revoked_at is null`, [userId])
+          await recordSecurityEvent(client, requestId, { type: 'sessions_revoked', outcome: 'success',
+            actor: userId, reason: 'password_reset', count: revoked.rowCount ?? 0 })
         }
         await client.query(`
           update museum.user_tokens set revoked_at = statement_timestamp()
