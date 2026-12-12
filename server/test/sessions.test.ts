@@ -128,6 +128,7 @@ test('login, sessions, CSRF and security events use isolated PostgreSQL', { time
         AUTH_RATE_WINDOW_SECONDS: '86400', AUTH_TRUSTED_PROXY_IP: proxy }),
       publicOrigin: origin,
       mailKeys: { activeVersion: 1, keys: new Map([[1, Buffer.alloc(32, 30)]]) },
+      totpKeys: { activeVersion: 1, keys: new Map([[1, Buffer.alloc(32, 32)]]) },
       rateLimitSecret: Buffer.alloc(32, 31),
     }
     const base = Date.now()

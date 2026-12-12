@@ -26,6 +26,7 @@ function config(overrides: Record<string, string> = {}): EnabledAuthConfig {
       AUTH_RATE_TOKEN_IP_LIMIT: '100', ...overrides }),
     publicOrigin,
     mailKeys: { activeVersion: 1, keys: new Map([[1, Buffer.alloc(32, 20)]]) },
+    totpKeys: { activeVersion: 1, keys: new Map([[1, Buffer.alloc(32, 22)]]) },
     rateLimitSecret: Buffer.alloc(32, 21),
   }
 }

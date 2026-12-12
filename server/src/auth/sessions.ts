@@ -25,18 +25,48 @@ function activeAccount(account: Account | undefined): account is Account & { dis
   return Boolean(account?.email_verified_at && account.password_hash && account.display_name && !account.blocked_at)
 }
 
-function sessionContext(row: SessionRow, account: Account & { display_name: string }): Session {
+function sessionContext(row: SessionRow, user: Session['user']): Session {
   return {
     id: row.id, state: row.state, created_at: row.created_at, last_seen_at: row.last_seen_at, expires_at: row.expires_at,
     mfa_verified_at: row.mfa_verified_at, revoked_at: row.revoked_at,
-    user: { id: account.id, role: account.role, displayName: account.display_name },
+    user,
   }
+}
+
+export async function revokeUserSessions(client: PoolClient, userId: string, at: Date) {
+  const result = await client.query(`update museum.sessions set revoked_at = greatest(created_at, $2::timestamptz)
+    where user_id = $1 and revoked_at is null`, [userId, at])
+  return result.rowCount ?? 0
 }
 
 export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords: ReturnType<typeof createPasswords>,
   limits: ReturnType<typeof createAuthRateLimits>, clock?: () => Date) {
   const pendingSeconds = Math.min(config.mfaPendingSeconds, 300)
+  const recoverySeconds = Math.min(config.mfaRecoverySessionSeconds, 300)
+  const privileged = {
+    maxSeconds: Math.min(config.privilegedSession.maxSeconds, 8 * 3600),
+    idleSeconds: Math.min(config.privilegedSession.idleSeconds, 1800),
+  }
   const recordDenial = createDenialRecorder(pool, config.rateLimitSecret)
+
+  function policyFor(role: Role, state: Session['state']) {
+    if (state === 'mfa_pending') return { maxSeconds: pendingSeconds, idleSeconds: pendingSeconds }
+    if (state === 'mfa_recovery') return { maxSeconds: recoverySeconds, idleSeconds: recoverySeconds }
+    return role === 'user' ? config.userSession : privileged
+  }
+
+  async function allowsSessionState(client: PoolClient, role: Role, row: SessionRow, at: Date) {
+    if (role === 'user') return row.state === 'authenticated' && !row.mfa_verified_at
+    if (row.state !== 'authenticated') return true
+    return !!row.mfa_verified_at && row.mfa_verified_at <= at && Boolean((await client.query(
+      'select 1 from museum.mfa_totp where user_id = $1', [row.user_id])).rowCount)
+  }
+
+  function sessionExpired(role: Role, row: SessionRow, at: Date) {
+    const { maxSeconds, idleSeconds } = policyFor(role, row.state)
+    return row.expires_at <= at || at.getTime() - row.created_at.getTime() >= maxSeconds * 1000 ||
+      at.getTime() - row.last_seen_at.getTime() >= idleSeconds * 1000
+  }
 
   async function now(client: PoolClient) {
     return clock?.() ?? (await client.query<{ now: Date }>('select clock_timestamp() as now')).rows[0].now
@@ -60,23 +90,15 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
     const { rows: [row] } = await client.query<SessionRow>(`select ${sessionColumns} from museum.sessions
       where user_id = $1 and digest = $2 and revoked_at is null for update`, [account.id, digest])
     if (!row) return undefined
-    const privileged = account.role !== 'user'
-    const policy = privileged ? config.privilegedSession : config.userSession
-    const maxSeconds = row.state === 'mfa_pending' ? pendingSeconds : policy.maxSeconds
-    const idleSeconds = row.state === 'mfa_pending' ? pendingSeconds : policy.idleSeconds
-    // Privileged authenticated sessions cannot be issued or accepted until MFA is implemented.
-    const allowedState = privileged ? row.state === 'mfa_pending' : row.state === 'authenticated' && !row.mfa_verified_at
-    const usableAccount = activeAccount(account) && allowedState ? account : undefined
-    if (!usableAccount || row.expires_at <= at ||
-      at.getTime() - row.created_at.getTime() >= maxSeconds * 1000 ||
-      at.getTime() - row.last_seen_at.getTime() >= idleSeconds * 1000) {
+    const usableAccount = activeAccount(account) && await allowsSessionState(client, account.role, row, at) ? account : undefined
+    if (!usableAccount || sessionExpired(account.role, row, at)) {
       await client.query(`update museum.sessions set revoked_at = greatest(created_at, $2::timestamptz)
         where id = $1 and revoked_at is null`, [row.id, at])
       await recordSecurityEvent(client, requestId, { type: 'session_revoked', outcome: 'success',
         actor: account.id, sessionId: row.id, reason: usableAccount ? 'expired' : 'account_state' })
       return undefined
     }
-    return sessionContext(row, usableAccount)
+    return sessionContext(row, { id: account.id, role: account.role, displayName: usableAccount.display_name })
   }
 
   async function revoke(client: PoolClient, userId: string, at: Date, id: string, scope: 'only' | 'others') {
@@ -85,8 +107,30 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
     return result.rowCount ?? 0
   }
 
+  async function issue(client: PoolClient, user: Session['user'], state: Session['state'], at: Date, requestId: string) {
+    const token = createToken()
+    const lifetime = policyFor(user.role, state).maxSeconds
+    const { rows: [row] } = await client.query<SessionRow>(`insert into museum.sessions
+      (user_id, digest, state, created_at, last_seen_at, expires_at, mfa_verified_at)
+      values ($1, $2, $3, $4, $4, $4::timestamptz + $5::int * interval '1 second', $6)
+      returning ${sessionColumns}`, [user.id, token.digest, state, at, lifetime,
+      state === 'authenticated' && user.role !== 'user' ? at : null])
+    await recordSecurityEvent(client, requestId,
+      { type: 'session_created', outcome: 'success', actor: user.id, sessionId: row.id })
+    return { credential: token.text, lifetime, session: sessionContext(row, user) }
+  }
+
   return {
     recordDenial,
+    issue,
+
+    // The guard already holds the active account lock, including for session mutations.
+    async hasEnrollmentSession(client: PoolClient, user: Session['user'], id: string, at: Date) {
+      const { rows: [row] } = await client.query<SessionRow>(`select ${sessionColumns} from museum.sessions
+        where user_id = $1 and id = $2 and revoked_at is null and state in ('mfa_recovery', 'authenticated')`,
+      [user.id, id])
+      return Boolean(row && !sessionExpired(user.role, row, at) && await allowsSessionState(client, user.role, row, at))
+    },
 
     async login(email: string, password: string, ip: string, priorDigest: Buffer | undefined, checkCsrf: CsrfCheck,
       requestId: string) {
@@ -131,18 +175,14 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
           await recordSecurityEvent(client, requestId, { type: 'session_revoked', outcome: 'success',
             actor: previous.user.id, sessionId: previous.id })
         }
-        const token = createToken()
         const state = account.role === 'user' ? 'authenticated' : 'mfa_pending'
-        const lifetime = state === 'mfa_pending' ? pendingSeconds : config.userSession.maxSeconds
-        const { rows: [row] } = await client.query<SessionRow>(`insert into museum.sessions
-          (user_id, digest, state, created_at, last_seen_at, expires_at)
-          values ($1, $2, $3, $4, $4, $4::timestamptz + $5::int * interval '1 second')
-          returning ${sessionColumns}`, [userId, token.digest, state, at, lifetime])
-        for (const type of ['login', 'session_created'] as const) {
-          await recordSecurityEvent(client, requestId, { type, outcome: 'success', actor: userId, sessionId: row.id })
-        }
-        return { credential: token.text, lifetime, session: sessionContext(row, account) }
+        const issued = await issue(client, { id: userId, role: account.role, displayName: account.display_name },
+          state, at, requestId)
+        await recordSecurityEvent(client, requestId,
+          { type: 'login', outcome: 'success', actor: userId, sessionId: issued.session.id })
+        return issued
       })
+      if (!('error' in result)) return result
       if (result.error === 'credentials') return deny('credentials')
       if (result.error === 'csrf') {
         await recordDenial(ip, requestId, { type: 'authorization_denied', outcome: 'denied', reason: 'csrf' })
@@ -151,11 +191,11 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
     },
 
     async withSession<T>(digest: Buffer, requestId: string,
-      action: (session: Session, client: PoolClient, at: Date) => Promise<T>) {
+      action: (session: Session, client: PoolClient, at: Date) => Promise<T>, relatedUserId?: string) {
       const userId = await owner(digest)
       if (!userId) return undefined
       return transaction(pool, async (client) => {
-        const account = (await lockAccounts(client, [userId])).get(userId)
+        const account = (await lockAccounts(client, relatedUserId ? [userId, relatedUserId] : [userId])).get(userId)
         const at = await now(client)
         const session = await current(client, account, digest, at, requestId)
         return session && action(session, client, at)
@@ -170,14 +210,14 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
     },
 
     async list(client: PoolClient, session: Session, at: Date) {
-      const { maxSeconds, idleSeconds } = config.userSession
+      const { maxSeconds, idleSeconds } = policyFor(session.user.role, 'authenticated')
       const { rows } = await client.query<Pick<SessionRow, 'id' | 'created_at' | 'last_seen_at' | 'expires_at'>>(`
         select id, created_at, last_seen_at, least(expires_at, created_at + $3::int * interval '1 second') as expires_at
         from museum.sessions where user_id = $1 and revoked_at is null and state = 'authenticated'
-          and mfa_verified_at is null and expires_at > $2
+          and (mfa_verified_at is not null) = $5 and expires_at > $2
           and created_at > $2::timestamptz - $3::int * interval '1 second'
           and last_seen_at > $2::timestamptz - $4::int * interval '1 second'
-        order by created_at desc, id`, [session.user.id, at, maxSeconds, idleSeconds])
+        order by created_at desc, id`, [session.user.id, at, maxSeconds, idleSeconds, session.user.role !== 'user'])
       return rows.map((row) => ({
         id: row.id, current: session.id === row.id,
         createdAt: row.created_at, lastSeenAt: row.last_seen_at, expiresAt: row.expires_at,

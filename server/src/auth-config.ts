@@ -104,7 +104,17 @@ export function readAuthConfig(env: Environment) {
 export type EnabledAuthConfig = ReturnType<typeof readAuthConfig> & {
   publicOrigin: string
   mailKeys: NonNullable<ReturnType<typeof readAuthConfig>['mailKeys']>
+  totpKeys: NonNullable<ReturnType<typeof readAuthConfig>['totpKeys']>
   rateLimitSecret: Buffer
+}
+
+export function readRateLimitSecret(env: Environment) {
+  const encoded = env.AUTH_RATE_LIMIT_SECRET
+  const secret = Buffer.from(encoded ?? '', 'base64')
+  if (secret.length !== 32 || secret.toString('base64') !== encoded) {
+    throw new ConfigError('AUTH_RATE_LIMIT_SECRET must be a canonical base64-encoded 32-byte secret')
+  }
+  return secret
 }
 
 export function readAuthMailConfig(env: Environment, config: ReturnType<typeof readAuthConfig>) {
@@ -113,15 +123,17 @@ export function readAuthMailConfig(env: Environment, config: ReturnType<typeof r
     AUTH_SMTP_USER: user, AUTH_SMTP_PASSWORD: pass, AUTH_SMTP_PORT: rawPort,
     AUTH_RATE_LIMIT_SECRET: encodedSecret,
   } = env
-  if (!config.mailKeys && [host, security, from, user, pass, rawPort, encodedSecret].every((value) => value === undefined)) return
-  if (!config.publicOrigin || !config.mailKeys) {
-    throw new ConfigError('Auth mail requires AUTH_PUBLIC_ORIGIN and a configured mail keyring')
+  const { publicOrigin, mailKeys, totpKeys } = config
+  if ([publicOrigin, mailKeys, totpKeys, host, security, from, user, pass, rawPort, encodedSecret]
+    .every((value) => value === undefined)) return
+  if (!publicOrigin || !mailKeys) {
+    throw new ConfigError('Auth requires AUTH_PUBLIC_ORIGIN and a configured mail keyring')
   }
-  const rateLimitSecret = Buffer.from(encodedSecret ?? '', 'base64')
-  if (rateLimitSecret.length !== 32 || rateLimitSecret.toString('base64') !== encodedSecret) {
-    throw new ConfigError('AUTH_RATE_LIMIT_SECRET must be a canonical base64-encoded 32-byte secret')
+  if (!totpKeys) {
+    throw new ConfigError('Auth requires AUTH_TOTP_KEYS and AUTH_TOTP_ACTIVE_KEY_VERSION')
   }
-  const encryptionKeys = [...config.mailKeys.keys.values(), ...(config.totpKeys?.keys.values() ?? [])]
+  const rateLimitSecret = readRateLimitSecret(env)
+  const encryptionKeys = [...mailKeys.keys.values(), ...totpKeys.keys.values()]
   if (encryptionKeys.some((key) => key.equals(rateLimitSecret))) {
     throw new ConfigError('AUTH_RATE_LIMIT_SECRET must differ from encryption keys')
   }
@@ -142,6 +154,6 @@ export function readAuthMailConfig(env: Environment, config: ReturnType<typeof r
     throw new ConfigError('Local SMTP requires a loopback IP and no credentials')
   }
   const smtp: SmtpSettings = { host, port, security, from, auth: user && pass ? { user, pass } : undefined }
-  const auth: EnabledAuthConfig = { ...config, publicOrigin: config.publicOrigin, mailKeys: config.mailKeys, rateLimitSecret }
+  const auth: EnabledAuthConfig = { ...config, publicOrigin, mailKeys, totpKeys, rateLimitSecret }
   return { auth, smtp }
 }

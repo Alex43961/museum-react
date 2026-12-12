@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { test } from 'node:test'
@@ -12,6 +12,33 @@ const ipcSignals = `
     process.disconnect()
   })
 `
+const infrastructureEnv = () => Object.fromEntries(Object.entries(process.env)
+  .filter(([name]) => !name.toUpperCase().startsWith('AUTH_') && name.toUpperCase() !== 'NODE_OPTIONS'))
+
+test('the server process exits before listening when enabled auth has no TOTP keyring', () => {
+  const { status, stdout, stderr, error } = spawnSync(process.execPath,
+    ['--input-type=module', '-e', `await import(${JSON.stringify(main)})`], {
+      env: {
+        ...infrastructureEnv(),
+        SERVER_HOST: '127.0.0.1',
+        SERVER_PORT: '3001',
+        DATABASE_URL: 'postgresql://example:placeholder@127.0.0.1:1/example',
+        AUTH_PUBLIC_ORIGIN: 'https://museum.example.test',
+        AUTH_MAIL_KEYS: JSON.stringify({ 1: Buffer.alloc(32, 13).toString('base64') }),
+        AUTH_MAIL_ACTIVE_KEY_VERSION: '1',
+        AUTH_RATE_LIMIT_SECRET: Buffer.alloc(32, 14).toString('base64'),
+        AUTH_SMTP_HOST: '127.0.0.1',
+        AUTH_SMTP_SECURITY: 'local',
+        AUTH_SMTP_FROM: 'museum@example.test',
+      },
+      timeout: 5_000,
+      encoding: 'utf8',
+    })
+  assert.ifError(error)
+  assert.equal(status, 1)
+  assert.equal(stdout, '')
+  assert.equal(stderr.trim(), 'Auth requires AUTH_TOTP_KEYS and AUTH_TOTP_ACTIVE_KEY_VERSION')
+})
 
 async function listenOnLoopback(server: ReturnType<typeof createServer>) {
   server.listen(0, '127.0.0.1')
@@ -41,7 +68,7 @@ test('the HTTP process drains an active request after repeated shutdown signals'
   // IPC delivers the same signal events inside the real server process on every platform.
   const child = spawn(process.execPath, ['--input-type=module', '-e', `${ipcSignals}\nawait import(${JSON.stringify(main)})`], {
     env: {
-      ...process.env,
+      ...infrastructureEnv(),
       SERVER_HOST: '127.0.0.1',
       SERVER_PORT: String(httpPort),
       DATABASE_URL: `postgresql://example:placeholder@127.0.0.1:${dbPort}/example?sslmode=disable`,

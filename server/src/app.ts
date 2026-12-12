@@ -51,7 +51,7 @@ export function buildApp(databaseUrl: string, options: {
       limits,
       windowSeconds: config.rateLimits.windowSeconds,
     })
-    registerSessionRoutes(app, config, createSessions(pool, config, passwords, limits, auth.clock))
+    registerSessionRoutes(app, config, createSessions(pool, config, passwords, limits, auth.clock), limits)
     return createMailOutbox(pool, mail, delivery, (event) => {
       if (event.state === 'sent') app.log.info(event, 'Auth mail queue')
       else app.log.warn(event, 'Auth mail queue')

@@ -1,5 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto'
 
+export const uuidPattern = '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$'
+const uuid = new RegExp(uuidPattern)
+export const isUuid = (value: string) => value.length === 36 && uuid.test(value)
+
 const localPart = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/iu
 const domainLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu
 
