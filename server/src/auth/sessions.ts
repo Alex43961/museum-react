@@ -16,7 +16,7 @@ type Account = {
   blocked_at: Date | null
   email_verified_at: Date | null
 }
-type SessionRow = Omit<Session, 'user'> & { user_id: string }
+type SessionRow = Omit<Session, 'user' | 'setupMode'> & { user_id: string }
 type CsrfCheck = (session: Session | undefined) => boolean
 
 const sessionColumns = 'id, user_id, state, created_at, last_seen_at, expires_at, mfa_verified_at, revoked_at'
@@ -25,11 +25,11 @@ function activeAccount(account: Account | undefined): account is Account & { dis
   return Boolean(account?.email_verified_at && account.password_hash && account.display_name && !account.blocked_at)
 }
 
-function sessionContext(row: SessionRow, user: Session['user']): Session {
+function sessionContext(row: SessionRow, user: Session['user'], setupMode?: Session['setupMode']): Session {
   return {
     id: row.id, state: row.state, created_at: row.created_at, last_seen_at: row.last_seen_at, expires_at: row.expires_at,
     mfa_verified_at: row.mfa_verified_at, revoked_at: row.revoked_at,
-    user,
+    user, setupMode,
   }
 }
 
@@ -42,30 +42,41 @@ export async function revokeUserSessions(client: PoolClient, userId: string, at:
 export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords: ReturnType<typeof createPasswords>,
   limits: ReturnType<typeof createAuthRateLimits>, clock?: () => Date) {
   const pendingSeconds = Math.min(config.mfaPendingSeconds, 300)
-  const recoverySeconds = Math.min(config.mfaRecoverySessionSeconds, 300)
+  const initialSeconds = Math.min(config.mfaInitialSetupSeconds, 3600)
+  const recoverySeconds = Math.min(config.mfaRecoverySessionSeconds, 900)
   const privileged = {
     maxSeconds: Math.min(config.privilegedSession.maxSeconds, 8 * 3600),
     idleSeconds: Math.min(config.privilegedSession.idleSeconds, 1800),
   }
   const recordDenial = createDenialRecorder(pool, config.rateLimitSecret)
 
-  function policyFor(role: Role, state: Session['state']) {
+  function policyFor(role: Role, state: Session['state'], setupMode?: Session['setupMode']) {
     if (state === 'mfa_pending') return { maxSeconds: pendingSeconds, idleSeconds: pendingSeconds }
-    if (state === 'mfa_recovery') return { maxSeconds: recoverySeconds, idleSeconds: recoverySeconds }
+    if (state === 'mfa_recovery') {
+      const seconds = setupMode === 'initial' ? initialSeconds : recoverySeconds
+      return { maxSeconds: seconds, idleSeconds: seconds }
+    }
     return role === 'user' ? config.userSession : privileged
+  }
+
+  async function hasFactor(client: PoolClient, userId: string) {
+    return Boolean((await client.query('select 1 from museum.mfa_totp where user_id = $1', [userId])).rowCount)
+  }
+
+  async function setupModeFor(client: PoolClient, userId: string, state: Session['state']) {
+    if (state === 'mfa_recovery') return await hasFactor(client, userId) ? 'recovery' as const : 'initial' as const
   }
 
   async function allowsSessionState(client: PoolClient, role: Role, row: SessionRow, at: Date) {
     if (role === 'user') return row.state === 'authenticated' && !row.mfa_verified_at
     if (row.state !== 'authenticated') return true
-    return !!row.mfa_verified_at && row.mfa_verified_at <= at && Boolean((await client.query(
-      'select 1 from museum.mfa_totp where user_id = $1', [row.user_id])).rowCount)
+    return !!row.mfa_verified_at && row.mfa_verified_at <= at && await hasFactor(client, row.user_id)
   }
 
-  function sessionExpired(role: Role, row: SessionRow, at: Date) {
-    const { maxSeconds, idleSeconds } = policyFor(role, row.state)
-    return row.expires_at <= at || at.getTime() - row.created_at.getTime() >= maxSeconds * 1000 ||
-      at.getTime() - row.last_seen_at.getTime() >= idleSeconds * 1000
+  function sessionDeadline(role: Role, row: SessionRow, setupMode?: Session['setupMode']) {
+    const { maxSeconds, idleSeconds } = policyFor(role, row.state, setupMode)
+    return new Date(Math.min(row.expires_at.getTime(), row.created_at.getTime() + maxSeconds * 1000,
+      row.last_seen_at.getTime() + idleSeconds * 1000))
   }
 
   async function now(client: PoolClient) {
@@ -91,14 +102,17 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
       where user_id = $1 and digest = $2 and revoked_at is null for update`, [account.id, digest])
     if (!row) return undefined
     const usableAccount = activeAccount(account) && await allowsSessionState(client, account.role, row, at) ? account : undefined
-    if (!usableAccount || sessionExpired(account.role, row, at)) {
+    const setupMode = usableAccount && await setupModeFor(client, account.id, row.state)
+    const deadline = sessionDeadline(account.role, row, setupMode)
+    if (!usableAccount || deadline <= at) {
       await client.query(`update museum.sessions set revoked_at = greatest(created_at, $2::timestamptz)
         where id = $1 and revoked_at is null`, [row.id, at])
       await recordSecurityEvent(client, requestId, { type: 'session_revoked', outcome: 'success',
         actor: account.id, sessionId: row.id, reason: usableAccount ? 'expired' : 'account_state' })
       return undefined
     }
-    return sessionContext(row, { id: account.id, role: account.role, displayName: usableAccount.display_name })
+    return sessionContext(setupMode ? { ...row, expires_at: deadline } : row,
+      { id: account.id, role: account.role, displayName: usableAccount.display_name }, setupMode)
   }
 
   async function revoke(client: PoolClient, userId: string, at: Date, id: string, scope: 'only' | 'others') {
@@ -109,7 +123,8 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
 
   async function issue(client: PoolClient, user: Session['user'], state: Session['state'], at: Date, requestId: string) {
     const token = createToken()
-    const lifetime = policyFor(user.role, state).maxSeconds
+    const setupMode = await setupModeFor(client, user.id, state)
+    const lifetime = policyFor(user.role, state, setupMode).maxSeconds
     const { rows: [row] } = await client.query<SessionRow>(`insert into museum.sessions
       (user_id, digest, state, created_at, last_seen_at, expires_at, mfa_verified_at)
       values ($1, $2, $3, $4, $4, $4::timestamptz + $5::int * interval '1 second', $6)
@@ -117,7 +132,7 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
       state === 'authenticated' && user.role !== 'user' ? at : null])
     await recordSecurityEvent(client, requestId,
       { type: 'session_created', outcome: 'success', actor: user.id, sessionId: row.id })
-    return { credential: token.text, lifetime, session: sessionContext(row, user) }
+    return { credential: token.text, lifetime, session: sessionContext(row, user, setupMode) }
   }
 
   return {
@@ -129,7 +144,8 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
       const { rows: [row] } = await client.query<SessionRow>(`select ${sessionColumns} from museum.sessions
         where user_id = $1 and id = $2 and revoked_at is null and state in ('mfa_recovery', 'authenticated')`,
       [user.id, id])
-      return Boolean(row && !sessionExpired(user.role, row, at) && await allowsSessionState(client, user.role, row, at))
+      return Boolean(row && sessionDeadline(user.role, row, await setupModeFor(client, user.id, row.state)) > at &&
+        await allowsSessionState(client, user.role, row, at))
     },
 
     async login(email: string, password: string, ip: string, priorDigest: Buffer | undefined, checkCsrf: CsrfCheck,

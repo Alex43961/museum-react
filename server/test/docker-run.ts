@@ -78,7 +78,17 @@ async function saveRecord(record: RunRecord) {
   const file = registryEntry(record.id)
   const temp = new URL(`${record.id}.pending`, registry)
   await writeFile(temp, `${JSON.stringify(record)}\n`, { flush: true, mode: 0o600 })
-  await rename(temp, file)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(temp, file)
+      return
+    } catch (error) {
+      // Windows readers can briefly hold the file open without delete sharing.
+      if (process.platform !== 'win32' || attempt === 5 || !(error instanceof Error) ||
+        !('code' in error) || (error.code !== 'EPERM' && error.code !== 'EBUSY')) throw error
+      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)))
+    }
+  }
 }
 
 function isOwner(labels: Labels, id: string) {

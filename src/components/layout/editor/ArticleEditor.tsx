@@ -34,6 +34,8 @@ export default function ArticleEditor({
   const [imageAlt, setImageAlt] = useState('')
 
   const editor = useEditor({
+    // Create the editor after the lazy route commits, not while Suspense is rendering it.
+    immediatelyRender: false,
     extensions,
     content,
     editable: !readOnly,

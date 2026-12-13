@@ -4,7 +4,8 @@ const script = `
 const form = document.querySelector('form');
 const message = document.querySelector('output');
 const submit = form.querySelector('button');
-const token = new URLSearchParams(location.hash.slice(1)).get('token');
+const login = document.querySelector('#login');
+let token = new URLSearchParams(location.hash.slice(1)).get('token');
 history.replaceState(null, '', location.pathname);
 if (token) {
   submit.disabled = false;
@@ -24,8 +25,11 @@ form.addEventListener('submit', async (event) => {
       body: JSON.stringify(body),
     });
     if (response.ok) {
+      token = null;
       form.reset();
-      message.textContent = 'Пароль збережено.';
+      form.hidden = true;
+      message.textContent = form.dataset.success;
+      login.hidden = false;
       return;
     }
     const result = await response.json();
@@ -51,13 +55,14 @@ export function authLanding(verify: boolean) {
 <body>
 <main>
 <h1>${title}</h1>
-<p>Введіть пароль від 15 до 128 символів.</p>
-<form method="post">
+<p>Введіть пароль від 15 до 128 символів, до 512 байтів у UTF-8.</p>
+<form method="post" data-success="${verify ? 'Електронну пошту підтверджено. Тепер можна увійти.' : 'Пароль змінено. Увійдіть із новим паролем.'}">
 ${verify ? '<p><label>Ім’я <input name="displayName" autocomplete="nickname" required></label></p>' : ''}
 <p><label>Новий пароль <input name="password" type="password" autocomplete="new-password" required></label></p>
 <button disabled>Зберегти</button>
 </form>
 <output aria-live="polite"></output>
+<p><a id="login" href="/login" hidden>Перейти до входу</a></p>
 <noscript>Для продовження увімкніть JavaScript.</noscript>
 </main>
 <script>${script}</script>

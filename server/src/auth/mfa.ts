@@ -40,7 +40,8 @@ export function createMfa(config: EnabledAuthConfig, sessions: ReturnType<typeof
       const existing = pending?.session_id === session.id ? pending : undefined
       const secret = existing ? cipher.decrypt(existing.ciphertext, existing.key_version, context) : newTotpSecret()
       try {
-        const expiresAt = existing?.expires_at ?? new Date(Math.min(session.expires_at.getTime(), at.getTime() + 300_000))
+        const limit = session.state === 'mfa_recovery' ? session.expires_at.getTime() : at.getTime() + 300_000
+        const expiresAt = new Date(Math.min(existing?.expires_at.getTime() ?? limit, session.expires_at.getTime()))
         if (!existing) {
           const { ciphertext, version } = cipher.encrypt(secret, context)
           await client.query(`insert into museum.mfa_totp_enrollments
@@ -52,7 +53,7 @@ export function createMfa(config: EnabledAuthConfig, sessions: ReturnType<typeof
             { type: 'mfa_enrollment_started', outcome: 'success', actor: userId, sessionId: session.id })
         }
         const { rows: [account] } = await client.query<{ email: string }>('select email from museum.users where id = $1', [userId])
-        return { uri: totpUri(secret, config.publicOrigin, account.email), expiresAt }
+        return { uri: totpUri(secret, config.publicOrigin, account.email), expiresAt, serverTime: at }
       } finally {
         secret.fill(0)
       }

@@ -4,7 +4,7 @@ import { isUuid } from './identity.js'
 import { recordSecurityEvent } from './security-events.js'
 import { revokeUserSessions } from './sessions.js'
 
-const lifetimeMs = 15 * 60_000
+const lifetimeMs = 60 * 60_000
 
 type Method = 'offline' | 'identity_verified_by_admin'
 type Grant = { id: string; expires_at: Date; method: Method }

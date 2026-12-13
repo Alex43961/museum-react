@@ -49,8 +49,16 @@ export function registerSessionRoutes(app: FastifyInstance, config: EnabledAuthC
       return { csrfToken: context.issue(reply, session, recover) }
     })
 
-    auth.get('/auth/me', async (request, reply) => {
-      const result = await guard(request, {}, async (session) => identity(session))
+  auth.get('/auth/me', async (request, reply) => {
+      const result = await guard(request, {}, async (session, client, at) => {
+        if (session.state === 'mfa_recovery') {
+          return { state: session.state, expiresAt: session.expires_at, setupMode: session.setupMode, serverTime: at }
+        }
+        if (session.state !== 'authenticated') return { state: session.state }
+        const { rows: [profile] } = await client.query<{ email: string }>(
+          'select email from museum.users where id = $1', [session.user.id])
+        return { state: session.state, user: { ...session.user, email: profile.email } }
+      })
       return result.denied ? sendDenial(reply, result.denied) : result.value
     })
 

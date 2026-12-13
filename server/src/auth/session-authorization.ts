@@ -9,6 +9,7 @@ export type Session = {
   last_seen_at: Date
   expires_at: Date
   mfa_verified_at: Date | null
+  setupMode?: 'initial' | 'recovery'
   revoked_at: Date | null
   user: { id: string; role: Role; displayName: string }
 }

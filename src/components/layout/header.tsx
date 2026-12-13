@@ -1,4 +1,5 @@
 import { Link, NavLink } from 'react-router'
+import { AuthLinks } from '../../auth/routes'
 
 const navigation = [
   { label: 'Головна', href: '/' },
@@ -53,6 +54,7 @@ export default function Header() {
           ))}
         </ul>
       </nav>
+      <div className="mx-auto max-w-6xl px-5 py-1 text-sm text-stone-900 sm:px-8"><AuthLinks /></div>
     </header>
   )
 }

@@ -154,7 +154,7 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
       function offline(operation: 'bootstrap' | 'grant-recovery', account: Account, cluster = target.cluster,
         expectedFailure = /already|does not match/u) {
         const script = fileURLToPath(new URL('../src/auth/admin-cli.js', import.meta.url))
-        return new Promise<{ grant: string } | undefined>((resolve, reject) => {
+        return new Promise<{ grant: string; expiresAt: string } | undefined>((resolve, reject) => {
           execFile(process.execPath, [script, operation, target.db, cluster, account.id, '--identity-verified'], {
             env: { ...offlineEnv, DATABASE_URL: databaseUrl, AUTH_RATE_LIMIT_SECRET: config.rateLimitSecret.toString('base64') },
             timeout: 10_000,
@@ -163,7 +163,7 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
               if (error.code === 1 && !stdout && expectedFailure.test(stderr)) return resolve(undefined)
               return reject(new Error('offline fixture command failed unexpectedly'))
             }
-            const result = JSON.parse(stdout) as { grant: string }
+            const result = JSON.parse(stdout) as { grant: string; expiresAt: string }
             secretValues.push(result.grant)
             resolve(result)
           })
@@ -215,6 +215,10 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
         check(await call(app, '/auth/mfa/enroll', pending, {}), 403, 'mfa_required')
         check(await call(app, '/auth/mfa/recover', pending, { method: 'grant', code: randomUUID() }), 403, 'invalid_mfa')
         const recovery = await recover(pending, 'grant', results[index]!.grant)
+        assert.deepEqual((await call(app, '/auth/me', recovery)).json(), {
+          state: 'mfa_recovery', setupMode: 'initial', expiresAt: new Date(clock + 3600_000).toISOString(),
+          serverTime: new Date(clock).toISOString(),
+        })
         check(await call(app, '/admin/users', recovery), 403, 'mfa_required')
         check(await call(app, '/auth/me', pending), 401, 'authentication_required')
         const seed = await enroll(recovery)
@@ -422,17 +426,17 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
         }
       })
 
-      await t.test('expired approvals can be reissued, and limited contexts cannot outlive five minutes', async () => {
+      await t.test('existing-factor recovery lasts fifteen minutes; ordinary TOTP entry expires after five', async () => {
         await reauth(primary.session, primary.seed)
-        const firstGrant = await editorGrant(primary.session, temporary)
-        advance(15 * 60_000)
-        await reauth(primary.session, primary.seed)
-        const secondGrant = await editorGrant(primary.session, temporary)
-        assert.notEqual(firstGrant, secondGrant)
-        const pending = await signIn(temporary, 'mfa_pending')
-        check(await call(app, '/auth/mfa/recover', pending, { method: 'grant', code: firstGrant }), 403, 'invalid_mfa')
-        const recovered = await recover(pending, 'grant', secondGrant)
+        const pending = await signIn(editor, 'mfa_pending', app, changedPassword)
+        const recovered = await recover(pending, 'backup_code', editorial.codes[0])
+        const deadline = new Date(clock + 900_000).toISOString()
+        assert.deepEqual((await call(app, '/auth/me', recovered)).json(), {
+          state: 'mfa_recovery', setupMode: 'recovery', expiresAt: deadline, serverTime: new Date(clock).toISOString(),
+        })
+        advance(10 * 60_000)
         const seed = await enroll(recovered)
+        assert.equal((await call(app, '/auth/mfa/enroll', recovered, {})).json().expiresAt, deadline)
         advance(300_000)
         check(await call(app, '/auth/mfa/enroll/confirm', recovered, { code: codeFor(seed) }), 401, 'authentication_required')
         const cleanup = await call(app, '/auth/csrf', recovered, undefined, 'POST', { 'x-museum-recover-session': '1' })
@@ -441,6 +445,61 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
         const expiring = await signIn(temporary, 'mfa_pending')
         advance(300_000)
         check(await call(app, '/auth/mfa/verify', expiring, { code: 'incorrect' }), 401, 'authentication_required')
+      })
+
+      await t.test('initial setup completes at 30 and 59 minutes with an independent one-hour grant window', async () => {
+        const previousClock = clock
+        try {
+          for (const minutes of [30, 59]) {
+            const account = await insert(`initial-${minutes}`, 'admin')
+            const grant = (await offline('grant-recovery', account))!
+            clock = Date.parse(grant.expiresAt) - 60_000
+            const pending = await Promise.all(Array.from({ length: 2 }, () => signIn(account, 'mfa_pending')))
+            const recovered = await recover(pending[0], 'grant', grant.grant)
+            const deadline = new Date(clock + 3600_000).toISOString()
+            assert.equal((await call(app, '/auth/me', recovered)).json().expiresAt, deadline)
+            check(await call(app, '/admin/users', recovered), 403, 'mfa_required')
+            const replay = await signIn(account, 'mfa_pending')
+            check(await call(app, '/auth/mfa/recover', replay, { method: 'grant', code: grant.grant }), 403, 'invalid_mfa')
+            const seed = await enroll(recovered)
+            assert.equal((await call(app, '/auth/mfa/enroll', recovered, {})).json().expiresAt, deadline)
+            advance(minutes * 60_000)
+            check(await call(app, '/admin/users', recovered), 403, 'mfa_required')
+            const confirmed = completed(await call(app, '/auth/mfa/enroll/confirm', recovered, { code: codeFor(seed) }), recovered)
+            check(await call(app, '/admin/users', confirmed.session), 200)
+            await client.query("update museum.users set role = 'user' where id = $1", [account.id])
+          }
+        } finally { clock = previousClock }
+      })
+
+      await t.test('grants and initial setup expire at sixty minutes, and offline reissue needs no second bootstrap', async () => {
+        const previousClock = clock
+        try {
+          const account = await insert('initial-boundary', 'admin')
+          const grant = (await offline('grant-recovery', account))!
+          const { rows: [issued] } = await client.query<{ seconds: number }>(
+            'select extract(epoch from expires_at - created_at)::int as seconds from museum.mfa_recovery_grants where user_id = $1',
+            [account.id])
+          assert.equal(issued.seconds, 3600)
+          clock = Date.parse(grant.expiresAt)
+          const pending = await signIn(account, 'mfa_pending')
+          check(await call(app, '/auth/mfa/recover', pending, { method: 'grant', code: grant.grant }), 403, 'invalid_mfa')
+
+          const reissue = await insert('initial-reissue', 'admin')
+          const old = (await offline('grant-recovery', reissue))!
+          clock = Date.now() + 1000
+          const first = await recover(await signIn(reissue, 'mfa_pending'), 'grant', old.grant)
+          const fresh = (await offline('grant-recovery', reissue))!
+          clock = Math.max(clock, Date.now() + 1000)
+          check(await call(app, '/auth/me', first), 401, 'authentication_required')
+          const another = await signIn(reissue, 'mfa_pending')
+          check(await call(app, '/auth/mfa/recover', another, { method: 'grant', code: old.grant }), 403, 'invalid_mfa')
+          const active = await recover(another, 'grant', fresh.grant)
+          const seed = await enroll(active)
+          advance(3600_000)
+          check(await call(app, '/auth/mfa/enroll/confirm', active, { code: codeFor(seed) }), 401, 'authentication_required')
+          check(await call(app, '/admin/users', await signIn(reissue, 'mfa_pending')), 403, 'mfa_required')
+        } finally { clock = previousClock }
       })
 
       await t.test('blocked accounts require unlocking before role changes or MFA grants', async () => {

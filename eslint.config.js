@@ -30,6 +30,11 @@ export default defineConfig([
     languageOptions: { globals: globals.nodeBuiltin },
   },
   {
+    files: ['frontend/**/*.mjs', 'playwright.config.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: { globals: { ...globals.nodeBuiltin, ...globals.browser } },
+  },
+  {
     files: ['server/**/*.cjs'],
     languageOptions: { globals: globals.node },
   },

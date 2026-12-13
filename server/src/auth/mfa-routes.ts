@@ -29,6 +29,9 @@ export function registerMfaRoutes(app: FastifyInstance, config: EnabledAuthConfi
     return {
       state: session.state,
       ...(session.state === 'authenticated' && { user: session.user }),
+      ...(session.state === 'mfa_recovery' && {
+        expiresAt: session.expires_at, setupMode: session.setupMode, serverTime: session.created_at,
+      }),
       csrfToken: csrf.login(reply, session, issued.credential, issued.lifetime),
     }
   }

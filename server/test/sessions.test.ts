@@ -239,7 +239,9 @@ test('login, sessions, CSRF and security events use isolated PostgreSQL', { time
         assert.ok(!response.body.includes(session.cookie.split('=')[1]))
         privateValues.push(session.csrfToken, session.cookie.split('=')[1], guest.csrfToken, guest.cookie.split('=')[1])
         const me = await get(app, '/auth/me', session)
-        assert.deepEqual(me.json(), { state: 'authenticated', user: { id: response.json().user.id, role: 'user', displayName: 'Музей' } })
+        assert.deepEqual(me.json(), { state: 'authenticated',
+          user: { id: response.json().user.id, role: 'user', displayName: 'Музей', email: visitor } })
+        assert.equal(response.json().user.email, undefined)
         for (const invalidCookie of [`__Host-museum-session=${id}`, `${session.cookie}; ${session.cookie}`]) {
           const invalid = { ...session, cookie: invalidCookie }
           check(await get(app, '/auth/me', invalid), 401, 'authentication_required')
