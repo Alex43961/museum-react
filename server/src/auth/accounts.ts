@@ -22,15 +22,17 @@ export function createAccounts(
       const lifetime = action === 'reset' ? config.passwordResetSeconds : config.emailVerificationSeconds
 
       await transaction(pool, async (client) => {
-        if (action === 'register') {
-          await client.query(`insert into museum.users (email) values ($1)
-            on conflict (email_key) do nothing`, [email])
-        }
-        const found = await client.query<Account>(`
+        const lockAccount = async () => (await client.query<Account>(`
           select id, blocked_at, email_verified_at from museum.users
           where email_key = lower(btrim($1)) for update
-        `, [email])
-        const user = found.rows[0]
+        `, [email])).rows[0]
+        let user = await lockAccount()
+        if (!user && action === 'register') {
+          // A cleanup may have removed a dormant account just before the lock.
+          await client.query(`insert into museum.users (email) values ($1)
+            on conflict (email_key) do nothing`, [email])
+          user = await lockAccount()
+        }
         if (!user || user.blocked_at || Boolean(user.email_verified_at) !== (purpose === 'reset_password')) return
 
         // Revoked verification tokens still anchor the original window.

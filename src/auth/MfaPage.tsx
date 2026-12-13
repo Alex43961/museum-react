@@ -9,7 +9,9 @@ import { enrollmentSecret, totpQr } from './qr'
 import { auth } from './session'
 import { buttonClass, Code, Field, Notice, Panel, SecretText } from './ui'
 
-export function Reauthenticate({ onVerified }: { onVerified: () => void }) {
+export function Reauthenticate({ onVerified, onFailure, onCancel, operation }: {
+  onVerified: () => void; onFailure?: (error: unknown) => void; onCancel?: () => void; operation?: string
+}) {
   const action = useAction()
   return <form className="space-y-3 border-t border-stone-400 pt-4" onSubmit={(event) => {
     event.preventDefault()
@@ -17,14 +19,22 @@ export function Reauthenticate({ onVerified }: { onVerified: () => void }) {
     const code = formText(form, 'code')
     form.reset()
     void action.run(async () => {
-      await auth.mutate('/auth/mfa/reauth', { body: { code } })
+      try {
+        await auth.mutate('/auth/mfa/reauth', { body: { code } })
+      } catch (error) {
+        if (!onFailure) throw error
+        onFailure(error)
+        return
+      }
       onVerified()
     })
   }}>
     <p>Підтвердьте особу кодом із застосунку-аутентифікатора.</p>
+    {operation && <p>Підтверджена дія: <strong>{operation}</strong></p>}
     <Code id="reauth-code" />
     <Notice error={action.error} />
     <button className={buttonClass} disabled={action.busy}>Підтвердити особу</button>
+    {onCancel && <button className="ml-3 min-h-11 underline" type="button" onClick={onCancel}>Скасувати дію</button>}
   </form>
 }
 

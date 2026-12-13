@@ -42,6 +42,8 @@ function fixtureSettings(port) {
     AUTH_RATE_LOGIN_IP_LIMIT: '100',
     AUTH_RATE_MAIL_IP_LIMIT: '100',
     AUTH_RATE_TOKEN_IP_LIMIT: '100',
+    AUTH_RATE_MFA_SESSION_LIMIT: '25',
+    AUTH_RATE_MFA_ACCOUNT_LIMIT: '25',
     AUTH_SMTP_SECURITY: 'local',
     AUTH_SMTP_HOST: '127.0.0.1',
     AUTH_SMTP_PORT: String(port),
@@ -62,6 +64,7 @@ export async function withMuseum(use, controlledClock = false, report = () => {}
     const previousPort = process.env.MUSEUM_API_PORT
     let time = Date.now()
     let delayedRead
+    let dropStatusResponse = false
     try {
       await confirmTarget()
       await applyMigrations(databaseUrl)
@@ -71,6 +74,11 @@ export async function withMuseum(use, controlledClock = false, report = () => {}
       const clock = controlledClock ? () => new Date(time) : undefined
       backend = buildApp(databaseUrl, { auth: { config: auth, delivery, clock }, logStream })
       backend.addHook('onSend', async (request, reply, payload) => {
+        if (dropStatusResponse && request.method === 'PATCH' && reply.statusCode === 200 &&
+          /^\/api\/v1\/admin\/users\/[^/]+\/status$/u.test(request.url)) {
+          dropStatusResponse = false
+          reply.raw.destroy()
+        }
         if (request.method === 'GET' && request.url === '/api/v1/me/sessions' && delayedRead) {
           const current = delayedRead
           current.received(reply.statusCode)
@@ -92,6 +100,7 @@ export async function withMuseum(use, controlledClock = false, report = () => {}
         smtp,
         now: () => time,
         advance(milliseconds) { time = Math.max(time, Date.now()) + milliseconds },
+        dropNextAdminStatusResponse() { dropStatusResponse = true },
         pauseSessionRead() {
           if (delayedRead) throw new Error('A session read is already paused.')
           let received, release

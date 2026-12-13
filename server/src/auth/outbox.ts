@@ -115,22 +115,9 @@ export function createMailOutbox(
   }
 
   async function run() {
-    let nextCleanup = 0
     while (!stop.signal.aborted) {
       try {
-        if (Date.now() >= nextCleanup) {
-          await pool.query(`
-            with expired as (
-              select action, key_digest, window_start from museum.auth_rate_limits
-              where expires_at <= statement_timestamp() order by expires_at limit 1000 for update skip locked
-            )
-            delete from museum.auth_rate_limits using expired
-            where auth_rate_limits.action = expired.action and auth_rate_limits.key_digest = expired.key_digest
-              and auth_rate_limits.window_start = expired.window_start
-          `)
-          nextCleanup = Date.now() + 60_000
-        }
-        if (!stop.signal.aborted && await processOne()) continue
+        if (await processOne()) continue
       } catch {
         report({ mailId: null, attempt: null, state: 'processing_failed', category: 'database_failure' })
       }

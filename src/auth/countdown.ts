@@ -1,6 +1,7 @@
 export function localDeadline(expiresAt: string, serverTime?: string, receivedAt = Date.now()) {
   const serverNow = serverTime === undefined ? NaN : Date.parse(serverTime)
-  return Date.parse(expiresAt) + (Number.isFinite(serverNow) ? receivedAt - serverNow : 0)
+  const expires = Date.parse(expiresAt)
+  return Number.isFinite(serverNow) ? receivedAt + (expires - serverNow) : expires
 }
 
 export function timeRemaining(expiresAt: number, now: number) {

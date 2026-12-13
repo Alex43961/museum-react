@@ -58,11 +58,12 @@ export function createSessionClient(api = request, lock: Lock, notify = () => {}
     return pending
   }
 
-  async function mutate<T>(path: `/${string}`, { method = 'POST', body }: Mutation, outcome: Outcome = 'keep') {
+  async function mutate<T>(path: `/${string}`, { method = 'POST', body }: Mutation, outcome: Outcome = 'keep',
+    isCurrent = () => true) {
     const version = store.getState().version
     return lock(async () => {
       try {
-        if (!csrf || version !== store.getState().version) throw new ApiError(409, 'context_changed')
+        if (!csrf || version !== store.getState().version || !isCurrent()) throw new ApiError(409, 'context_changed')
         // Recheck the cookie context inside the same origin-wide lock; stale UI must
         // never submit an action using a freshly acquired token for another session.
         const token = csrfFrom(await api<Csrf>('/auth/csrf'))
@@ -70,6 +71,7 @@ export function createSessionClient(api = request, lock: Lock, notify = () => {}
           await synchronize()
           throw new ApiError(409, 'context_changed')
         }
+        if (!isCurrent()) throw new ApiError(409, 'context_changed')
         const result = await api<T>(path, { method, body, csrf })
         if (outcome === 'session') {
           publish(asSession(result), csrfFrom(result))

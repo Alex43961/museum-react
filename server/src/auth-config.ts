@@ -4,6 +4,7 @@ import type { SmtpSettings } from './auth/smtp.js'
 import { ConfigError, type Environment } from './config.js'
 
 const day = 24 * 60 * 60
+export const securityEventsRetentionSeconds = 90 * day
 
 function positiveInteger(env: Environment, name: string, fallback: number): number {
   const raw = env[name]
@@ -86,7 +87,7 @@ export function readAuthConfig(env: Environment) {
     mfaFreshSeconds: mfaFresh,
     userSession: { idleSeconds: userIdle, maxSeconds: userMax },
     privilegedSession: { idleSeconds: privilegedIdle, maxSeconds: privilegedMax },
-    securityEventsRetentionSeconds: seconds('SECURITY_EVENTS_RETENTION', 90 * day),
+    securityEventsRetentionSeconds,
     rateLimits: {
       windowSeconds: seconds('RATE_WINDOW', 15 * 60),
       loginPerAccount: limit('LOGIN_ACCOUNT', 5),

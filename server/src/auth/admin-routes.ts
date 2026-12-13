@@ -21,6 +21,14 @@ const userFields = `id, email, display_name as "displayName", role, email_verifi
 const params = { type: 'object', required: ['id'],
   properties: { id: { type: 'string', minLength: 36, maxLength: 36, pattern: uuidPattern } } }
 const empty = { schema: { ...bodySchema({}), params }, bodyLimit: 1024 }
+const grantIdSchema = { type: 'string', minLength: 36, maxLength: 36, pattern: uuidPattern }
+const grantPath = '/admin/users/:id/mfa/recovery-grants'
+
+function recoveryDenial(target: UserView, session: Session) {
+  if (target.id === session.user.id) return { error: 'self_change_forbidden' } as const
+  if (target.blockedAt) return { error: 'account_blocked' } as const
+  if (target.role !== 'editor' || !target.emailVerifiedAt) return { error: 'recovery_not_allowed' } as const
+}
 
 export function registerAdminRoutes(app: FastifyInstance, config: EnabledAuthConfig, csrf: ReturnType<typeof createCsrf>,
   guard: ReturnType<typeof createSessionGuard>, grants: ReturnType<typeof createRecoveryGrants>) {
@@ -70,10 +78,19 @@ export function registerAdminRoutes(app: FastifyInstance, config: EnabledAuthCon
   })
 
   app.get<{ Params: Params }>('/admin/users/:id', { schema: { params } }, async (request, reply) => {
-    const result = await guard(request, { requirement }, async (_session, client) => (await client.query<UserView>(
-      `select ${userFields} from museum.users where id = $1`, [request.params.id])).rows[0])
+    const result = await guard(request, { requirement }, async (_session, client, at) => {
+      const { rows: [user] } = await client.query<UserView>(
+        `select ${userFields} from museum.users where id = $1`, [request.params.id])
+      if (!user) return undefined
+      const { rows: [grant] } = user.role === 'editor' && user.emailVerifiedAt && !user.blockedAt
+        ? await client.query<{ id: string; expiresAt: Date }>(`select id, expires_at as "expiresAt"
+          from museum.mfa_recovery_grants where user_id = $1 and method = 'identity_verified_by_admin'
+          and consumed_at is null and revoked_at is null and created_at <= $2 and expires_at > $2`, [user.id, at])
+        : { rows: [] }
+      return { user, recoveryGrant: grant ? { ...grant, serverTime: at } : null }
+    })
     if (result.denied) return sendDenial(reply, result.denied)
-    return result.value ? { user: result.value } : reply.code(404).send({ code: 'user_not_found' })
+    return result.value ?? reply.code(404).send({ code: 'user_not_found' })
   })
 
   app.patch<{ Params: Params; Body: { role: Role } }>('/admin/users/:id/role', {
@@ -132,19 +149,36 @@ export function registerAdminRoutes(app: FastifyInstance, config: EnabledAuthCon
     return { revoked: result.revoked, ...(result.self && { csrfToken: csrf.logout(reply) }) }
   })
 
-  app.post<{ Params: Params; Body: { identityVerified: true } }>('/admin/users/:id/mfa/recovery-grants', {
+  app.post<{ Params: Params; Body: { identityVerified: true } }>(grantPath, {
     schema: { ...bodySchema({ identityVerified: { const: true } }), params }, bodyLimit: 1024,
   }, async (request, reply) => {
     const result = await change(request, reply, async (client, session, target, at) => {
-      if (target.id === session.user.id) return { error: 'self_change_forbidden' } as const
-      if (target.blockedAt) return { error: 'account_blocked' } as const
-      if (target.role !== 'editor' || !target.emailVerifiedAt) {
-        return { error: 'recovery_not_allowed' } as const
-      }
+      const denial = recoveryDenial(target, session)
+      if (denial) return denial
       const grant = await grants.issue(client, target.id, session.user.id, at, request.id)
       return grant ?? { error: 'recovery_grant_exists' } as const
     })
     if ('error' in result) return reply.code(result.error === 'self_change_forbidden' ? 403 : 409).send({ code: result.error })
     return result
   })
+
+  for (const replace of [false, true]) {
+    app.post<{ Params: Params; Body: { grantId: string; identityVerified?: true } }>(`${grantPath}/${replace ? 'replace' : 'revoke'}`, {
+      schema: { ...bodySchema(replace ? { grantId: grantIdSchema, identityVerified: { const: true } } : { grantId: grantIdSchema }), params },
+      bodyLimit: 1024,
+    }, async (request, reply) => {
+      const result = await change(request, reply, async (client, session, target, at) => {
+        const denial = recoveryDenial(target, session)
+        if (denial) return denial
+        const revoked = await grants.revoke(client, target.id, request.body.grantId, session.user.id, at, request.id)
+        if (!revoked) return { error: 'recovery_grant_changed' } as const
+        if (!replace) return { revoked: true }
+        const grant = await grants.issue(client, target.id, session.user.id, at, request.id)
+        if (!grant) throw new Error('Recovery grant replacement conflict')
+        return grant
+      })
+      if ('error' in result) return reply.code(result.error === 'self_change_forbidden' ? 403 : 409).send({ code: result.error })
+      return result
+    })
+  }
 }

@@ -10,6 +10,7 @@ import { createMailContent, type MailDelivery } from './auth/mail-content.js'
 import { createMailOutbox } from './auth/outbox.js'
 import { createPasswords } from './auth/passwords.js'
 import { createAuthRateLimits } from './auth/rate-limits.js'
+import { createAuthRetention } from './auth/retention.js'
 import { registerAuthRoutes } from './auth/routes.js'
 import { registerSessionRoutes } from './auth/session-routes.js'
 import { createSessions } from './auth/sessions.js'
@@ -57,12 +58,16 @@ export function buildApp(databaseUrl: string, options: {
       else app.log.warn(event, 'Auth mail queue')
     })
   })()
-  app.addHook('onListen', async () => { outbox?.start() })
+  const retention = auth && createAuthRetention(pool, (event) => app.log.warn(event, 'Auth retention batch failed'))
+  app.addHook('onListen', async () => {
+    outbox?.start()
+    retention?.start()
+  })
 
   let closing = false
   app.addHook('preClose', async () => {
     closing = true
-    await outbox?.close()
+    await Promise.all([outbox?.close(), retention?.close()])
   })
   app.addHook('onSend', async (_request, reply) => {
     // Let active responses finish without leaving their keep-alive sockets open.

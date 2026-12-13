@@ -564,6 +564,92 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
         advance()
       })
 
+      await t.test('grant status, atomic replacement and conditional revocation preserve role and expiry rules', async () => {
+        const target = await insert('grant-lifecycle', 'editor')
+        const other = await insert('other-grant-target', 'editor')
+        const path = route(target, '/mfa/recovery-grants')
+        const issue = () => call(app, path, primary.session, { identityVerified: true })
+        const first = await issue()
+        check(first, 200)
+        const original = first.json()
+        secretValues.push(original.grant)
+        assert.equal(Date.parse(original.serverTime), clock)
+        assert.equal(Date.parse(original.expiresAt) - Date.parse(original.serverTime), 3600_000)
+        const status = await call(app, route(target), primary.session)
+        check(status, 200)
+        assert.deepEqual(status.json().recoveryGrant, {
+          id: original.id, expiresAt: original.expiresAt, serverTime: original.serverTime,
+        })
+        const revoke = (grantId: string, session = primary.session) => call(app, `${path}/revoke`, session, { grantId })
+        const replace = (grantId: string, session = primary.session) =>
+          call(app, `${path}/replace`, session, { grantId, identityVerified: true })
+        const ordinary = await signIn(await insert('grant-lifecycle-visitor'), 'authenticated')
+        check(await revoke(original.id, ordinary), 403, 'forbidden')
+        check(await replace(original.id, ordinary), 403, 'forbidden')
+        const editorPending = await signIn(target, 'mfa_pending')
+        check(await replace(original.id, editorPending), 403, 'mfa_required')
+        check(await call(app, `${route(other, '/mfa/recovery-grants')}/revoke`, primary.session, { grantId: original.id }),
+          409, 'recovery_grant_changed')
+        advance(300_000)
+        check(await revoke(original.id), 403, 'mfa_stale')
+        check(await replace(original.id), 403, 'mfa_stale')
+        await reauth(primary.session, primary.seed)
+
+        await client.query(`alter table museum.security_events add constraint test_fail_grant_issue
+          check (event_type <> 'mfa_grant_issued') not valid`)
+        try {
+          check(await replace(original.id), 503, 'auth_unavailable')
+        } finally {
+          await client.query('alter table museum.security_events drop constraint test_fail_grant_issue')
+        }
+        assert.equal((await call(app, route(target), primary.session)).json().recoveryGrant.id, original.id)
+
+        const replacements = await Promise.all([replace(original.id), replace(original.id)])
+        assert.deepEqual(replacements.map((response) => response.statusCode).sort(), [200, 409])
+        const next = replacements.find((response) => response.statusCode === 200)!.json()
+        secretValues.push(next.grant)
+        assert.notEqual(original.id, next.id)
+        assert.equal((await call(app, route(target), primary.session)).json().recoveryGrant.id, next.id)
+        check(await revoke(original.id), 409, 'recovery_grant_changed')
+        const pending = await signIn(target, 'mfa_pending')
+        check(await call(app, '/auth/mfa/recover', pending, { method: 'grant', code: original.grant }), 403, 'invalid_mfa')
+        check(await revoke(next.id), 200)
+        check(await call(app, '/auth/mfa/recover', pending, { method: 'grant', code: next.grant }), 403, 'invalid_mfa')
+        assert.equal((await call(app, route(target), primary.session)).json().recoveryGrant, null)
+        const issued = await issue()
+        check(issued, 200)
+        const current = issued.json()
+        secretValues.push(current.grant)
+        const { rows: events } = await client.query<{ event_type: string; grant_id: string }>(
+          `select event_type, metadata->>'grantId' as grant_id from museum.security_events
+            where target_user_id = $1 and event_type in ('mfa_grant_issued', 'mfa_grant_revoked')`, [target.id])
+        assert.deepEqual(events.map(({ event_type, grant_id }) => `${event_type}:${grant_id}`).sort(), [
+          `mfa_grant_issued:${original.id}`, `mfa_grant_revoked:${original.id}`,
+          `mfa_grant_issued:${next.id}`, `mfa_grant_revoked:${next.id}`, `mfa_grant_issued:${current.id}`,
+        ].sort())
+        const previousClock = clock
+        try {
+          clock = Date.parse(current.expiresAt) - 1
+          const almostExpired = await signIn(target, 'mfa_pending')
+          advance(1)
+          check(await call(app, '/auth/mfa/recover', almostExpired, { method: 'grant', code: current.grant }),
+            403, 'invalid_mfa')
+        } finally {
+          clock = previousClock
+        }
+        const racePending = await signIn(target, 'mfa_pending')
+        const [revocation, redemption] = await Promise.all([
+          revoke(current.id),
+          call(app, '/auth/mfa/recover', racePending, { method: 'grant', code: current.grant }),
+        ])
+        if (revocation.statusCode === 200) check(redemption, 403, 'invalid_mfa')
+        else {
+          check(revocation, 409, 'recovery_grant_changed')
+          check(redemption, 200)
+        }
+        advance()
+      })
+
       await t.test('administrative writes revoke sessions and concurrent administrators cannot remove each other', async () => {
         const primaryPending = await signIn(primary.account, 'mfa_pending')
         primary.session = context(await call(app, '/auth/mfa/verify', primaryPending, { code: codeFor(primary.seed) }))

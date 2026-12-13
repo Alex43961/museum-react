@@ -121,6 +121,24 @@ test('CSRF recovery does not automatically replay a rejected mutation', async ()
   assert.deepEqual(client.store.getState().session, guest)
 })
 
+test('closing a confirmed action while its CSRF check is pending prevents dispatch', async () => {
+  const { client, calls, intercept } = fixture(authenticated)
+  await client.refresh()
+  let release
+  const entered = new Promise((started) => {
+    intercept((path) => path === '/auth/csrf' ? new Promise((resolve) => { release = resolve; started() }) : undefined)
+  })
+  let current = true
+  const path = '/admin/users/fixture-target/status'
+  const attempt = client.mutate(path, { method: 'PATCH', body: { blocked: true } }, 'keep', () => current)
+  const rejection = assert.rejects(attempt, { code: 'context_changed' })
+  await entered
+  current = false
+  release({ csrfToken: 'test-csrf' })
+  await rejection
+  assert.equal(calls.some(([request]) => request === path), false)
+})
+
 test('shared lock orders cookie recovery and login across two tabs and rejects a stale action', async () => {
   const { client, create, calls, intercept } = fixture()
   await client.refresh()

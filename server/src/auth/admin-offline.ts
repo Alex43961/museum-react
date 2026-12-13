@@ -48,6 +48,6 @@ export async function runOfflineAdmin(pool: Pool, expected: Target, operation: O
       await recordSecurityEvent(client, requestId,
         { type: 'admin_bootstrap', outcome: 'success', actor: null, target: userId, count: grant.revoked })
     }
-    return grant
+    return { grant: grant.grant, expiresAt: grant.expiresAt, revoked: grant.revoked }
   })
 }

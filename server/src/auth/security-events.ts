@@ -14,7 +14,8 @@ type SecuritySuccess =
   | { type: 'mfa_recovery_started'; outcome: 'success'; actor: string; sessionId: string; count: number;
       reason: 'backup_code' | 'grant' }
   | { type: 'mfa_grant_issued'; outcome: 'success'; actor: string | null; target: string; count: number;
-      reason: 'offline' | 'identity_verified_by_admin' }
+       reason: 'offline' | 'identity_verified_by_admin'; grantId: string }
+  | { type: 'mfa_grant_revoked'; outcome: 'success'; actor: string; target: string; grantId: string }
   | { type: 'admin_bootstrap' | 'user_role_changed' | 'user_blocked' | 'user_unblocked' | 'admin_sessions_revoked';
       outcome: 'success'; actor: string | null; target: string; count: number; role?: 'user' | 'editor' | 'admin' }
 
@@ -30,6 +31,7 @@ async function insertSecurityEvent(db: Pool | PoolClient, requestId: string, eve
     ...('sessionId' in event && { sessionId: event.sessionId }),
     ...('count' in event && { count: event.count }),
     ...('role' in event && { role: event.role }),
+    ...('grantId' in event && { grantId: event.grantId }),
   }
   await db.query(`insert into museum.security_events (event_type, outcome, actor_user_id, target_user_id, request_id, metadata)
     values ($1, $2, $3, $4, $5, $6)`,

@@ -34,8 +34,19 @@ export function createRecoveryGrants(secret: Buffer) {
       if (!grant) return undefined
       const count = await revokeUserSessions(client, userId, at)
       await recordSecurityEvent(client, requestId,
-        { type: 'mfa_grant_issued', outcome: 'success', reason: method, actor: approver, target: userId, count })
-      return { grant: `${grant.id}.${sign(grant, userId)}`, expiresAt: grant.expires_at, revoked: count }
+        { type: 'mfa_grant_issued', outcome: 'success', reason: method, actor: approver, target: userId, grantId: grant.id, count })
+      return { id: grant.id, grant: `${grant.id}.${sign(grant, userId)}`, expiresAt: grant.expires_at, serverTime: at, revoked: count }
+    },
+
+    async revoke(client: PoolClient, userId: string, grantId: string, approver: string, at: Date, requestId: string) {
+      const result = await client.query(`update museum.mfa_recovery_grants set revoked_at = $3
+        where user_id = $1 and id = $2 and method = 'identity_verified_by_admin'
+        and consumed_at is null and revoked_at is null and created_at <= $3 and expires_at > $3`, [userId, grantId, at])
+      if (result.rowCount !== 1) return false
+      await recordSecurityEvent(client, requestId, {
+        type: 'mfa_grant_revoked', outcome: 'success', actor: approver, target: userId, grantId,
+      })
+      return true
     },
 
     async consume(client: PoolClient, userId: string, method: Method, code: string, at: Date) {

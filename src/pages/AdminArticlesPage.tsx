@@ -3,6 +3,8 @@ import { Link } from 'react-router'
 import ArticleEditor from '../components/layout/editor/ArticleEditor'
 import { useArticleDraftStore } from '../stores/articleDraftStore'
 
+const titleSegments = new Intl.Segmenter('uk', { granularity: 'grapheme' })
+
 export default function AdminArticlesPage() {
   const [showPreview, setShowPreview] = useState(false)
   const { title, body, revision, setTitle, setBody, resetDraft } =
@@ -45,7 +47,7 @@ export default function AdminArticlesPage() {
               className="mt-1 block w-full rounded border border-stone-400 p-2"
             />
             <p className="mt-2 text-sm text-stone-600">
-              Символів: {title.length}
+              Символів: {Array.from(titleSegments.segment(title)).length}
             </p>
           </div>
 

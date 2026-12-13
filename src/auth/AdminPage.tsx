@@ -1,14 +1,29 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { ApiError, type AdminUser, type Role } from './api'
+import { localDeadline, timeRemaining } from './countdown'
 import { Reauthenticate } from './MfaPage'
-import { useAction, useSession } from './hooks'
+import { useAction, useSession, useSessionVersion } from './hooks'
 import { formatDate, roles } from './presentation'
 import { auth } from './session'
 import { buttonClass, Notice, Panel, SecretText } from './ui'
 
 type UserPage = { users: AdminUser[]; next: string | null }
-type Grant = { grant: string; expiresAt: string }
+type GrantStatus = { id: string; expiresAt: string; serverTime: string }
+type Grant = GrantStatus & { grant: string }
+type TimedGrant = GrantStatus & { deadline: number }
+type UserDetails = { user: AdminUser; recoveryGrant: GrantStatus | null }
+type Intent = {
+  label: string
+  execute: (isCurrent: () => boolean) => Promise<void>
+  version: number
+  deadline: number
+}
+
+function timedGrant(status: GrantStatus): TimedGrant {
+  const { id, expiresAt, serverTime } = status
+  return { id, expiresAt, serverTime, deadline: localDeadline(expiresAt, serverTime, performance.now()) }
+}
 
 function Users() {
   const [cursors, setCursors] = useState<string[]>([])
@@ -52,110 +67,219 @@ function Users() {
   </Panel>
 }
 
-function GrantOutput({ value, dismiss }: { value: Grant; dismiss: () => void }) {
+function GrantOutput({ status, secret, dismiss }: { status: TimedGrant; secret?: string; dismiss: () => void }) {
+  const [now, setNow] = useState(() => performance.now())
   useEffect(() => {
-    const timer = setTimeout(dismiss, Math.max(0, Date.parse(value.expiresAt) - Date.now()))
-    window.addEventListener('pagehide', dismiss)
-    return () => { clearTimeout(timer); window.removeEventListener('pagehide', dismiss) }
-  }, [value.expiresAt, dismiss])
+    const timer = setInterval(() => setNow(performance.now()), 250)
+    return () => clearInterval(timer)
+  }, [])
   return <aside className="space-y-2">
     <h2 className="font-semibold">Одноразовий дозвіл</h2>
-    <p>Чинний до {formatDate(value.expiresAt)}. Передайте його захищеним способом. Повторно переглянути дозвіл неможливо.</p>
-    <SecretText text={value.grant} />
-    <button className={buttonClass} onClick={dismiss}>Приховати дозвіл</button>
+    <p role="timer" aria-live="off">Залишилося: <strong>{timeRemaining(status.deadline, now)}</strong></p>
+    {secret && now < status.deadline && <>
+      <p role="alert">Скопіюйте дозвіл зараз і передайте його захищеним способом. Після приховування, закриття або
+        перезавантаження сторінки код не можна переглянути знову. За потреби відкличте його або видайте новий.</p>
+      <SecretText text={secret} />
+      <button className={buttonClass} onClick={dismiss}>Приховати дозвіл</button>
+    </>}
+    {!secret && <p>Код не можна переглянути повторно. Якщо він втрачений, замініть дозвіл або відкличте його.</p>}
   </aside>
 }
 
-function UserActions({ user, self, reload }: { user: AdminUser; self: boolean; reload: () => Promise<void> }) {
+function UserActions({ user, self, initialGrant, reload }: {
+  user: AdminUser; self: boolean; initialGrant?: TimedGrant; reload: () => Promise<TimedGrant | undefined>
+}) {
   const [role, setRole] = useState(user.role)
-  const [verified, setVerified] = useState(false)
-  const [showReauth, setShowReauth] = useState(false)
-  const [grant, setGrant] = useState<Grant>()
+  const [pending, setPending] = useState<Intent>()
+  const intent = useRef<Intent>(undefined)
+  const [grant, setGrant] = useState(initialGrant)
+  const [secret, setSecret] = useState<Grant>()
   const [success, setSuccess] = useState('')
+  const [verificationError, setVerificationError] = useState<unknown>()
   const [identity, setIdentity] = useState(false)
   const action = useAction()
   const path = `/admin/users/${encodeURIComponent(user.id)}` as const
-  const stale = action.error instanceof ApiError && action.error.code === 'mfa_stale'
-  function change(operation: () => Promise<void>) {
-    setVerified(false)
-    setSuccess('')
-    setGrant(undefined)
-    void action.run(operation)
+  const grantPath = `${path}/mfa/recovery-grants` as const
+  useLayoutEffect(() => {
+    function hide() {
+      intent.current = undefined
+      setPending(undefined)
+      setSecret(undefined)
+    }
+    window.addEventListener('pagehide', hide)
+    return () => {
+      intent.current = undefined
+      window.removeEventListener('pagehide', hide)
+    }
+  }, [])
+  useEffect(() => {
+    if (!grant) return
+    const timer = setTimeout(() => {
+      setGrant((current) => current === grant ? undefined : current)
+      setSecret((current) => current?.id === grant.id ? undefined : current)
+    }, Math.max(0, grant.deadline - performance.now()))
+    return () => clearTimeout(timer)
+  }, [grant])
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => {
+      if (intent.current !== pending) return
+      intent.current = undefined
+      setPending(undefined)
+      setVerificationError(new ApiError(409, 'context_changed'))
+    }, Math.max(0, pending.deadline - performance.now()))
+    return () => clearTimeout(timer)
+  }, [pending])
+
+  function cancel(error?: unknown) {
+    intent.current = undefined
+    setPending(undefined)
+    setVerificationError(error)
   }
+
+  function execute(next: Intent, afterVerification = false) {
+    const current = () => intent.current === next && auth.store.getState().version === next.version &&
+      performance.now() < next.deadline
+    void action.run(async () => {
+      try {
+        if (!current()) throw new ApiError(409, 'context_changed')
+        await next.execute(current)
+      } catch (error) {
+        // This denial is sent before any administrative side effect.
+        if (!afterVerification && current() && error instanceof ApiError && error.status === 403 && error.code === 'mfa_stale') {
+          setPending(next)
+          return
+        }
+        if (intent.current === next) intent.current = undefined
+        throw error
+      }
+      if (intent.current === next) intent.current = undefined
+    })
+  }
+
+  function change(label: string, operation: Intent['execute'], expiresAt = Infinity) {
+    if (intent.current || action.busy) return
+    const next = { label: `${label} — ${user.email}`, execute: operation, version: auth.store.getState().version,
+      deadline: Math.min(performance.now() + 300_000, expiresAt) }
+    intent.current = next
+    setSuccess('')
+    setVerificationError(undefined)
+    execute(next)
+  }
+
+  async function refreshDetails() {
+    const status = await reload()
+    setGrant((previous) => previous && status?.id === previous.id && previous.deadline <= status.deadline ? previous : status)
+    setSecret((current) => current?.id === status?.id ? current : undefined)
+  }
+
+  function issueOrReplace() {
+    const label = grant ? 'Замінити одноразовий дозвіл' : 'Видати одноразовий дозвіл'
+    if (!identity || !window.confirm(`${label}? Чинні сеанси редактора буде завершено.`)) return
+    change(label, async (current) => {
+      const issued = await auth.mutate<Grant>(grant ? `${grantPath}/replace` : grantPath,
+        { body: { identityVerified: true, ...(grant && { grantId: grant.id }) } }, 'keep', current)
+      if (!current()) return
+      setGrant(timedGrant(issued))
+      setSecret(issued)
+      setIdentity(false)
+    }, grant?.deadline)
+  }
+  const locked = action.busy || Boolean(pending)
   return <div className="space-y-5">
     {!self && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
       event.preventDefault()
       if (!window.confirm('Змінити роль? Чинні сеанси користувача буде завершено.')) return
-      change(async () => {
-        await auth.mutate(`${path}/role`, { method: 'PATCH', body: { role } })
+      change(`Змінити роль на «${roles[role]}»`, async (current) => {
+        await auth.mutate(`${path}/role`, { method: 'PATCH', body: { role } }, 'keep', current)
         setSuccess('Роль змінено.')
-        await reload()
+        await refreshDetails()
       })
     }}>
       <div className="grid gap-1">
         <label className="font-medium" htmlFor="user-role">Роль</label>
         <select id="user-role" className="min-h-11 rounded border border-stone-500 bg-white px-2" value={role}
-          onChange={(event) => setRole(event.target.value as Role)} disabled={Boolean(user.blockedAt) || action.busy}>
+          onChange={(event) => { if (pending) cancel(); setRole(event.target.value as Role) }}
+          disabled={Boolean(user.blockedAt) || action.busy}>
           {Object.entries(roles).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
         </select>
       </div>
-      <button className={buttonClass} disabled={role === user.role || Boolean(user.blockedAt) || action.busy}>Змінити роль</button>
+      <button className={buttonClass} disabled={role === user.role || Boolean(user.blockedAt) || locked}>Змінити роль</button>
     </form>}
     {!self && user.blockedAt && <p>Для зміни ролі спочатку розблокуйте обліковий запис.</p>}
     <div className="flex flex-wrap gap-2">
-      {!self && <button className={buttonClass} disabled={action.busy} onClick={() => {
+      {!self && <button className={buttonClass} disabled={locked} onClick={() => {
         const blocked = !user.blockedAt
         if (!window.confirm(blocked ? 'Заблокувати цей обліковий запис і завершити всі його сеанси?' : 'Розблокувати обліковий запис?')) return
-        change(async () => {
-          await auth.mutate(`${path}/status`, { method: 'PATCH', body: { blocked } })
+        change(blocked ? 'Заблокувати обліковий запис' : 'Розблокувати обліковий запис', async (current) => {
+          await auth.mutate(`${path}/status`, { method: 'PATCH', body: { blocked } }, 'keep', current)
           setSuccess(blocked ? 'Обліковий запис заблоковано.' : 'Обліковий запис розблоковано.')
-          await reload()
+          await refreshDetails()
         })
       }}>{user.blockedAt ? 'Розблокувати' : 'Заблокувати'}</button>}
-      <button className={buttonClass} disabled={action.busy} onClick={() => {
+      <button className={buttonClass} disabled={locked} onClick={() => {
         if (!window.confirm(self ? 'Завершити всі власні сеанси й вийти?' : 'Завершити всі сеанси цього користувача?')) return
-        change(async () => {
-          const result = await auth.mutate<{ revoked: number }>(`${path}/sessions/revoke`, { body: {} }, self ? 'guest' : 'keep')
+        change('Завершити всі сеанси', async (current) => {
+          const result = await auth.mutate<{ revoked: number }>(`${path}/sessions/revoke`, { body: {} },
+            self ? 'guest' : 'keep', current)
           setSuccess(`Завершено сеансів: ${result.revoked}.`)
         })
       }}>Завершити всі сеанси</button>
-      {!(stale && !verified) && <button type="button" className="min-h-11 underline" aria-expanded={showReauth}
-        onClick={() => setShowReauth(!showReauth)}>{showReauth ? 'Приховати форму перевірки' : 'Повторна перевірка особи'}</button>}
     </div>
     {!self && user.role === 'editor' && user.emailVerifiedAt && !user.blockedAt && <div className="space-y-2">
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={identity} onChange={(event) => setIdentity(event.target.checked)} />
+        <input type="checkbox" checked={identity} disabled={action.busy}
+          onChange={(event) => { if (pending) cancel(); setIdentity(event.target.checked) }} />
         Особу користувача перевірено
       </label>
-      <button className={buttonClass} disabled={!identity || action.busy} onClick={() => {
-        if (!window.confirm('Видати одноразовий дозвіл і завершити чинні сеанси редактора?')) return
-        change(async () => {
-          setGrant(await auth.mutate<Grant>(`${path}/mfa/recovery-grants`, { body: { identityVerified: true } }))
-          setIdentity(false)
-        })
-      }}>Видати дозвіл відновлення MFA</button>
+      <div className="flex flex-wrap gap-2">
+        <button className={buttonClass} disabled={!identity || locked} onClick={issueOrReplace}>
+          {grant ? 'Замінити дозвіл відновлення MFA' : 'Видати дозвіл відновлення MFA'}
+        </button>
+        {grant && <button className={buttonClass} disabled={locked} onClick={() => {
+          if (!window.confirm('Відкликати цей невикористаний дозвіл?')) return
+          change('Відкликати одноразовий дозвіл', async (current) => {
+            await auth.mutate(`${grantPath}/revoke`, { body: { grantId: grant.id } }, 'keep', current)
+            setGrant(undefined)
+            setSecret(undefined)
+            setSuccess('Дозвіл відкликано.')
+          }, grant.deadline)
+        }}>Відкликати дозвіл</button>}
+        <button className="min-h-11 underline" disabled={locked} onClick={() => void action.run(refreshDetails)}>
+          Оновити стан дозволу
+        </button>
+      </div>
     </div>}
-    {grant && <GrantOutput value={grant} dismiss={() => setGrant(undefined)} />}
+    {grant && <GrantOutput key={grant.id} status={grant} secret={secret?.id === grant.id ? secret.grant : undefined}
+      dismiss={() => setSecret(undefined)} />}
     {success && <p role="status">{success}</p>}
-    <Notice error={verified ? undefined : action.error} />
-    {(showReauth || (stale && !verified)) && <Reauthenticate onVerified={() => {
-      setShowReauth(false)
-      setVerified(true)
-      setSuccess('Особу підтверджено. Перевірте й повторіть потрібну дію.')
-    }} />}
+    {action.error instanceof ApiError && action.error.status >= 500
+      ? <p role="alert">Не вдалося підтвердити результат запиту. Оновіть сторінку й перевірте стан перед новою дією.</p>
+      : <Notice error={verificationError ?? action.error} />}
+    {pending && <Reauthenticate operation={pending.label} onCancel={() => cancel()}
+      onFailure={(error) => { if (intent.current === pending) cancel(error) }} onVerified={() => {
+        if (intent.current !== pending) return
+        setPending(undefined)
+        execute(pending, true)
+      }} />}
   </div>
 }
 
 function Details({ id }: { id: string }) {
   const session = useSession()
   const [user, setUser] = useState<AdminUser>()
+  const [initialGrant, setInitialGrant] = useState<TimedGrant>()
   const [error, setError] = useState<unknown>()
   const [attempt, setAttempt] = useState(0)
   const path = `/admin/users/${encodeURIComponent(id)}` as const
   useEffect(() => {
     let active = true
-    void auth.read<{ user: AdminUser }>(path).then(
-      (data) => { if (active) setUser(data.user) },
+    void auth.read<UserDetails>(path).then(
+      (data) => {
+        if (!active) return
+        setUser(data.user)
+        setInitialGrant(data.recoveryGrant ? timedGrant(data.recoveryGrant) : undefined)
+      },
       (failure: unknown) => { if (active) setError(failure) },
     )
     return () => { active = false }
@@ -174,13 +298,18 @@ function Details({ id }: { id: string }) {
           user.emailVerifiedAt ? 'Активний' : 'Очікує підтвердження адреси'}</dd></div>
         <div><dt className="font-semibold">Створено</dt><dd>{formatDate(user.createdAt)}</dd></div>
       </dl>
-      <UserActions user={user} self={session.user.id === user.id}
-        reload={async () => { setUser((await auth.read<{ user: AdminUser }>(path)).user) }} />
+      <UserActions user={user} self={session.user.id === user.id} initialGrant={initialGrant}
+        reload={async () => {
+          const data = await auth.read<UserDetails>(path)
+          setUser(data.user)
+          return data.recoveryGrant ? timedGrant(data.recoveryGrant) : undefined
+        }} />
     </>}
   </Panel>
 }
 
 export default function AdminPage() {
   const { id } = useParams()
-  return id ? <Details key={id} id={id} /> : <Users />
+  const version = useSessionVersion()
+  return id ? <Details key={`${id}:${version}`} id={id} /> : <Users key={version} />
 }
