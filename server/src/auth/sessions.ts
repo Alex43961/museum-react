@@ -104,11 +104,13 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
     return new Map(rows.map((row) => [row.id, row]))
   }
 
-  async function current(client: PoolClient, account: Account | undefined, digest: Buffer, at: Date, requestId: string) {
+  async function current(client: PoolClient, account: Account | undefined, digest: Buffer, requestId: string) {
     if (!account) return undefined
     const { rows: [row] } = await client.query<SessionRow>(`select ${sessionColumns} from museum.sessions
       where user_id = $1 and digest = $2 and revoked_at is null for update`, [account.id, digest])
     if (!row) return undefined
+    // Session expiry and the caller's Fresh MFA check must use time after the row lock.
+    const at = await now(client)
     const usableAccount = activeAccount(account) && await allowsSessionState(client, account.role, row, at) ? account : undefined
     const setupMode = usableAccount && await setupModeFor(client, account.id, row.state)
     const deadline = sessionDeadline(account.role, row, setupMode)
@@ -119,8 +121,9 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
         actor: account.id, sessionId: row.id, reason: usableAccount ? 'expired' : 'account_state' })
       return undefined
     }
-    return sessionContext(setupMode ? { ...row, expires_at: deadline } : row,
+    const session = sessionContext(setupMode ? { ...row, expires_at: deadline } : row,
       { id: account.id, role: account.role, displayName: usableAccount.display_name }, setupMode)
+    return { session, at }
   }
 
   async function revoke(client: PoolClient, userId: string, at: Date, id: string, scope: 'only' | 'others') {
@@ -190,12 +193,13 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
             account.email_key !== candidate.email_key) {
           return { error: 'credentials' } as const
         }
-        const at = await now(client)
-        const previous = priorOwner && priorDigest
-          ? await current(client, accounts.get(priorOwner), priorDigest, at, requestId) : undefined
+        const prior = priorOwner && priorDigest
+          ? await current(client, accounts.get(priorOwner), priorDigest, requestId) : undefined
+        const previous = prior?.session
         if (!checkCsrf(previous)) {
           return { error: 'csrf' } as const
         }
+        const at = prior?.at ?? await now(client)
         if (previous) {
           await revoke(client, previous.user.id, at, previous.id, 'only')
           await recordSecurityEvent(client, requestId, { type: 'session_revoked', outcome: 'success',
@@ -222,9 +226,8 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
       if (!userId) return undefined
       return transaction(pool, async (client) => {
         const account = (await lockAccounts(client, relatedUserId ? [userId, relatedUserId] : [userId])).get(userId)
-        const at = await now(client)
-        const session = await current(client, account, digest, at, requestId)
-        return session && action(session, client, at)
+        const active = await current(client, account, digest, requestId)
+        return active && action(active.session, client, active.at)
       })
     },
 

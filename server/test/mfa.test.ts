@@ -294,6 +294,56 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
         check(await call(app, `/admin/users/${randomUUID()}`, primary.session), 404, 'user_not_found')
       })
 
+      await t.test('session authorization uses the time after waiting for the session row', async (t) => {
+        const target = await insert('session-lock-target')
+        for (const scenario of [
+          { name: 'absolute expiry', status: 401, code: 'authentication_required' },
+          { name: 'idle expiry', status: 401, code: 'authentication_required' },
+          { name: 'Fresh MFA expiry', status: 403, code: 'mfa_stale' },
+          { name: 'still valid', status: 200 },
+        ]) {
+          await t.test(scenario.name, async () => {
+            const freshMfa = scenario.name === 'Fresh MFA expiry'
+            const account = freshMfa ? primary.account : visitor
+            const token = createToken()
+            secretValues.push(token.text)
+            const cookie = `__Host-museum-session=${token.text}`
+            const boundary = clock + 1
+            const created = scenario.name === 'absolute expiry' ? boundary - config.userSession.maxSeconds * 1000
+              : clock - (freshMfa ? config.mfaFreshSeconds : config.userSession.idleSeconds) * 1000
+            const lastSeen = scenario.name === 'idle expiry' ? boundary - config.userSession.idleSeconds * 1000 : clock - 1
+            const expires = scenario.name === 'absolute expiry' ? boundary
+              : created + (freshMfa ? config.privilegedSession.maxSeconds : config.userSession.maxSeconds) * 1000
+            await client.query(`insert into museum.sessions
+              (user_id, digest, state, created_at, last_seen_at, expires_at, mfa_verified_at)
+              values ($1, $2, 'authenticated', $3, $4, $5, $6)`, [
+              account.id, token.digest, new Date(created), new Date(lastSeen), new Date(expires),
+              freshMfa ? new Date(boundary - config.mfaFreshSeconds * 1000) : null,
+            ])
+            const csrf = await call(app, '/auth/csrf', undefined, undefined, 'POST', { cookie })
+            check(csrf, 200)
+            const session = { cookie, csrfToken: csrf.json().csrfToken as string }
+            secretValues.push(session.csrfToken)
+
+            let waiting: PromiseLike<Response> | undefined
+            await client.query('begin')
+            try {
+              await client.query('select 1 from museum.sessions where digest = $1 for update', [token.digest])
+              waiting = freshMfa ? call(app, route(target, '/sessions/revoke'), session, {}) : call(app, '/auth/me', session)
+              await waitForBlockedRequest()
+              clock = boundary
+            } finally {
+              await client.query('rollback')
+            }
+            check(await waiting, scenario.status, scenario.code)
+            const { rows: [row] } = await client.query('select revoked_at, last_seen_at from museum.sessions where digest = $1',
+              [token.digest])
+            assert.deepEqual(row.revoked_at, scenario.status === 401 ? new Date(boundary) : null)
+            assert.deepEqual(row.last_seen_at, new Date(scenario.status === 200 ? boundary : lastSeen))
+          })
+        }
+      })
+
       await t.test('invalid and stale codes, cross-session replay, reauthentication and key rotation', async () => {
         const rotated = build({ ...config, totpKeys: { activeVersion: 2, keys } })
         try {
