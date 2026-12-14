@@ -75,6 +75,7 @@ export const sessions = museum.table('sessions', {
   unique('sessions_digest_unique').on(table.digest),
   unique('sessions_id_user_unique').on(table.id, table.userId),
   index('sessions_user_active_idx').on(table.userId, table.createdAt).where(sql`${table.revokedAt} is null`),
+  index('sessions_user_idx').on(table.userId),
   index('sessions_expiry_idx').on(table.expiresAt),
   check('sessions_digest_size', sql`octet_length(${table.digest}) = 32`),
   check('sessions_lifetime', sql`
@@ -208,6 +209,8 @@ export const mailOutbox = museum.table('mail_outbox', {
 }, (table) => [
   unique('mail_outbox_token_unique').on(table.tokenId),
   index('mail_outbox_pending_idx').on(table.nextAttemptAt, table.id).where(sql`${table.status} = 'pending'`),
+  index('mail_outbox_completed_idx').on(table.completedAt)
+    .where(sql`${table.status} <> 'pending' and ${table.leaseId} is null`),
   check('mail_outbox_state', sql`
     (${table.status} = 'pending' and ${table.completedAt} is null and ${table.ciphertext} is not null
       and ${table.keyVersion} is not null and ${table.keyVersion} > 0 and octet_length(${table.ciphertext}) >= 29)

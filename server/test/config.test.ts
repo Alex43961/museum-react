@@ -63,6 +63,7 @@ test('auth configuration uses the approved timeouts and secure cookies', () => {
   assert.deepEqual(config.userSession, { idleSeconds: 86400, maxSeconds: 604800 })
   assert.deepEqual(config.privilegedSession, { idleSeconds: 1800, maxSeconds: 28800 })
   assert.equal(config.securityEventsRetentionSeconds, 7776000)
+  assert.equal(readAuthConfig({ AUTH_SECURITY_EVENTS_RETENTION_SECONDS: '1' }).securityEventsRetentionSeconds, 7776000)
 })
 
 test('auth limits are configurable and unsafe origins or lifetimes fail closed', () => {

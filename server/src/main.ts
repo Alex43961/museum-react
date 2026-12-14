@@ -5,6 +5,9 @@ import { ConfigError, readServerConfig } from './config.js'
 import { registerShutdown } from './shutdown.js'
 
 async function start() {
+  if (process.env.AUTH_SECURITY_EVENTS_RETENTION_SECONDS !== undefined) {
+    console.warn('AUTH_SECURITY_EVENTS_RETENTION_SECONDS is ignored; security events are retained for 90 days.')
+  }
   const { databaseUrl, ...address } = readServerConfig(process.env)
   const mail = readAuthMailConfig(process.env, readAuthConfig(process.env))
   const app = buildApp(databaseUrl, {

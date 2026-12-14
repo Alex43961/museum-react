@@ -29,9 +29,6 @@ export function registerMfaRoutes(app: FastifyInstance, config: EnabledAuthConfi
     return {
       state: session.state,
       ...(session.state === 'authenticated' && { user: session.user }),
-      ...(session.state === 'mfa_recovery' && {
-        expiresAt: session.expires_at, setupMode: session.setupMode, serverTime: session.created_at,
-      }),
       csrfToken: csrf.login(reply, session, issued.credential, issued.lifetime),
     }
   }
@@ -62,7 +59,7 @@ export function registerMfaRoutes(app: FastifyInstance, config: EnabledAuthConfi
   })
   app.post<{ Body: { code: string } }>('/auth/mfa/enroll/confirm', codeBody, (request, reply) =>
     attempt(request, reply, enrollment,
-      (client, session, at) => mfa.confirm(client, session, at, request.id, request.body.code),
+      (client, session) => mfa.confirm(client, session, request.id, request.body.code),
       (issued) => ({ ...rotated(reply, issued), recoveryCodes: issued.recoveryCodes })))
   app.post<{ Body: { code: string } }>('/auth/mfa/verify', codeBody, (request, reply) =>
     attempt(request, reply, pending,
@@ -78,7 +75,8 @@ export function registerMfaRoutes(app: FastifyInstance, config: EnabledAuthConfi
     bodyLimit: 1024,
   }, (request, reply) => attempt(request, reply, pending,
     (client, session, at) => mfa.recover(client, session, at, request.id, request.body.method, request.body.code),
-    (issued) => rotated(reply, issued)))
+    (issued) => ({ ...rotated(reply, issued), expiresAt: issued.session.expires_at,
+      setupMode: issued.session.setupMode, serverTime: issued.responseClock() })))
   app.post('/auth/mfa/recovery-codes/regenerate', empty, (request, reply) =>
     attempt(request, reply, fresh, (client, session, at) => mfa.regenerate(client, session, at, request.id)))
 }

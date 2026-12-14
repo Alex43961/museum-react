@@ -40,6 +40,20 @@ test('the server process exits before listening when enabled auth has no TOTP ke
   assert.equal(stderr.trim(), 'Auth requires AUTH_TOTP_KEYS and AUTH_TOTP_ACTIVE_KEY_VERSION')
 })
 
+test('startup reports the obsolete retention setting without logging its value', () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(main)})`], {
+    env: { ...infrastructureEnv(), DATABASE_URL: 'invalid-fixture-url',
+      AUTH_SECURITY_EVENTS_RETENTION_SECONDS: 'fixture-value-must-not-appear' },
+    timeout: 5_000,
+    encoding: 'utf8',
+  })
+  assert.ifError(result.error)
+  assert.equal(result.status, 1)
+  const warnings = result.stderr.split(/\r?\n/u).filter((line) => line.includes('AUTH_SECURITY_EVENTS_RETENTION_SECONDS'))
+  assert.deepEqual(warnings, ['AUTH_SECURITY_EVENTS_RETENTION_SECONDS is ignored; security events are retained for 90 days.'])
+  assert.ok(!`${result.stdout}${result.stderr}`.includes('fixture-value-must-not-appear'))
+})
+
 async function listenOnLoopback(server: ReturnType<typeof createServer>) {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')

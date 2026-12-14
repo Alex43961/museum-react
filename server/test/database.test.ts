@@ -156,7 +156,7 @@ test('upgrading from 0000 preserves data and a failed batch rolls back schema an
         const assets = new URL('./', pathToFileURL(join(directory, '_')))
         const journalPath = new URL('meta/_journal.json', assets)
         const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrationAssets), 'utf8'))
-        assert.equal(journal.entries.length, 2)
+        assert.equal(journal.entries[1]?.tag, '0001_auth_schema')
         await mkdir(new URL('meta/', assets))
         for (const { tag } of journal.entries) {
           await copyFile(new URL(`${tag}.sql`, migrationAssets), new URL(`${tag}.sql`, assets))
@@ -172,7 +172,8 @@ test('upgrading from 0000 preserves data and a failed batch rolls back schema an
         const readFixture = 'select id, note from museum.migration_fixture'
         const existingRows = (await client.query(readFixture)).rows
 
-        const broken = { ...journal.entries[1], idx: 2, when: journal.entries[1].when + 1, tag: '0002_test_failure' }
+        const last = journal.entries.at(-1)
+        const broken = { ...last, idx: last.idx + 1, when: last.when + 1, tag: 'test_failure' }
         await writeFile(new URL(`${broken.tag}.sql`, assets), `
           create table museum.rollback_fixture (id integer);
           --> statement-breakpoint
@@ -191,10 +192,19 @@ test('upgrading from 0000 preserves data and a failed batch rolls back schema an
         assert.deepEqual((await client.query(history)).rows, expected.slice(0, 1))
         assert.deepEqual((await client.query(readFixture)).rows, existingRows)
 
+        await writeFile(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, 2) }))
+        await applyMigrations(databaseUrl, assets)
+        assert.deepEqual((await client.query(history)).rows, expected.slice(0, 2))
+        await client.query(`insert into museum.users (email) values ('migration-fixture@example.test')`)
+
         await writeFile(journalPath, JSON.stringify(journal))
         await applyMigrations(databaseUrl, assets)
         assert.deepEqual((await client.query(history)).rows, expected)
         assert.deepEqual((await client.query(readFixture)).rows, existingRows)
+        assert.deepEqual((await client.query('select email from museum.users')).rows,
+          [{ email: 'migration-fixture@example.test' }])
+        assert.deepEqual((await client.query(`select to_regclass('museum.mail_outbox_completed_idx') is not null as mail,
+          to_regclass('museum.sessions_user_idx') is not null as sessions`)).rows, [{ mail: true, sessions: true }])
         assert.deepEqual((await client.query('select id from museum.admin_bootstrap')).rows, [{ id: 1 }])
       } finally {
         await rm(directory, { recursive: true, force: true })

@@ -15,6 +15,13 @@
       "when": 1796924246123,
       "tag": "0001_auth_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797199470070,
+      "tag": "0002_auth_retention_indexes",
+      "breakpoints": true
     }
   ]
 }

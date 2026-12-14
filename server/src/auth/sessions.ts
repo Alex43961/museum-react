@@ -83,6 +83,14 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
     return clock?.() ?? (await client.query<{ now: Date }>('select clock_timestamp() as now')).rows[0].now
   }
 
+  async function responseClock(client: PoolClient) {
+    if (clock) return clock
+    const at = await now(client)
+    const sampled = performance.now()
+    // Keep the database time base through commit without a post-commit query.
+    return () => new Date(at.getTime() + performance.now() - sampled)
+  }
+
   async function owner(digest: Buffer | undefined) {
     if (!digest) return undefined
     return (await pool.query<{ user_id: string }>(
@@ -138,6 +146,8 @@ export function createSessions(pool: Pool, config: EnabledAuthConfig, passwords:
   return {
     recordDenial,
     issue,
+    now,
+    responseClock,
 
     // The guard already holds the active account lock, including for session mutations.
     async hasEnrollmentSession(client: PoolClient, user: Session['user'], id: string, at: Date) {

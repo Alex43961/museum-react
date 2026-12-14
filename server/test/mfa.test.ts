@@ -3,11 +3,14 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Writable } from 'node:stream'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import pg from 'pg'
 import { buildApp } from '../src/app.js'
 import { readAuthConfig, type EnabledAuthConfig } from '../src/auth-config.js'
 import { createToken, tokenDigest } from '../src/auth/identity.js'
 import { createPasswords } from '../src/auth/passwords.js'
+import { runRetentionBatch } from '../src/auth/retention.js'
 import type { Role } from '../src/auth/session-authorization.js'
 import { totpCode } from '../src/auth/totp.js'
 import { applyMigrations } from '../src/db/migrations.js'
@@ -127,6 +130,16 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
 
     async function reauth(session: Context, seed: Buffer) {
       check(await call(app, '/auth/mfa/reauth', session, { code: codeFor(seed) }), 204)
+    }
+
+    async function waitForBlockedRequest() {
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const { rowCount } = await client.query(`select 1 from pg_stat_activity
+          where pg_backend_pid() = any(pg_blocking_pids(pid))`)
+        if (rowCount) return
+        await delay(10)
+      }
+      assert.fail('Expected the request to wait for the fixture transaction')
     }
 
     try {
@@ -562,6 +575,104 @@ test('MFA, RBAC and offline administration use isolated PostgreSQL', { timeout: 
         }
         await editorGrant(primary.session, temporary)
         advance()
+      })
+
+      await t.test('MFA confirmation and retention serialize at the enrollment deadline', async () => {
+        const target = await insert('enrollment-retention-race', 'editor')
+        const grant = await editorGrant(primary.session, target)
+        const recovery = await recover(await signIn(target, 'mfa_pending'), 'grant', grant)
+        const pool = new pg.Pool({ connectionString: databaseUrl })
+        const confirm = (seed: Buffer) => call(app, '/auth/mfa/enroll/confirm', recovery, { code: codeFor(seed) })
+        const deadlineOf = async () => {
+          const deadline = new Date(clock + 1_000)
+          await client.query('update museum.mfa_totp_enrollments set expires_at = $2 where user_id = $1',
+            [target.id, deadline])
+          return deadline
+        }
+        const assertNoFactor = async () => {
+          assert.equal((await client.query('select 1 from museum.mfa_totp where user_id = $1', [target.id])).rowCount, 0)
+          assert.equal((await call(app, '/auth/me', recovery)).json().state, 'mfa_recovery')
+        }
+        const enrollmentExists = async () => (await pool.query(
+          'select 1 from museum.mfa_totp_enrollments where user_id = $1', [target.id])).rowCount === 1
+        try {
+          const seed = await enroll(recovery)
+          const deadline = await deadlineOf()
+          await client.query('begin')
+          let waiting: PromiseLike<Response> | undefined
+          try {
+            await client.query('select 1 from museum.mfa_totp_enrollments where user_id = $1 for update', [target.id])
+            waiting = confirm(seed)
+            await waitForBlockedRequest()
+            clock = deadline.getTime()
+            await runRetentionBatch(pool, 'mfa_totp_enrollments', deadline)
+            assert.ok(await enrollmentExists())
+          } finally {
+            await client.query('rollback')
+          }
+          check(await waiting, 403, 'invalid_mfa')
+          await assertNoFactor()
+          await runRetentionBatch(pool, 'mfa_totp_enrollments', deadline)
+          assert.ok(!await enrollmentExists())
+          check(await confirm(seed), 403, 'invalid_mfa')
+          await assertNoFactor()
+
+          const nextSeed = await enroll(recovery)
+          const nextDeadline = await deadlineOf()
+          waiting = undefined
+          await client.query('begin')
+          try {
+            // Pause writes after confirmation has locked and checked the enrollment.
+            await client.query('lock table museum.mfa_totp in share mode')
+            waiting = confirm(nextSeed)
+            await waitForBlockedRequest()
+            clock = nextDeadline.getTime()
+            await runRetentionBatch(pool, 'mfa_totp_enrollments', nextDeadline)
+            assert.ok(await enrollmentExists())
+          } finally {
+            await client.query('rollback')
+          }
+          completed(await waiting, recovery)
+          assert.equal((await client.query('select 1 from museum.mfa_totp where user_id = $1', [target.id])).rowCount, 1)
+          assert.equal((await client.query('select 1 from museum.mfa_totp_enrollments where user_id = $1',
+            [target.id])).rowCount, 0)
+        } finally {
+          await pool.end()
+        }
+      })
+
+      await t.test('a delayed recovery response reports remaining time against the original session deadline', async () => {
+        const target = await insert('delayed-recovery', 'editor')
+        const grant = await editorGrant(primary.session, target)
+        const started = performance.now()
+        const delayed = buildApp(databaseUrl, { auth: { config, delivery: { send: async () => {} },
+          clock: () => new Date(clock + performance.now() - started) }, logStream })
+        try {
+          const pending = await signIn(target, 'mfa_pending', delayed)
+          await client.query(`create function museum.test_delay_recovery_commit() returns trigger language plpgsql as $$
+            begin perform pg_sleep(0.12); return null; end $$;
+            create constraint trigger test_delay_recovery_commit after insert on museum.security_events
+            deferrable initially deferred for each row
+            when (new.event_type = 'mfa_recovery_started') execute function museum.test_delay_recovery_commit()`)
+          let response: Response
+          try {
+            response = await call(delayed, '/auth/mfa/recover', pending, { method: 'grant', code: grant })
+          } finally {
+            await client.query(`drop trigger test_delay_recovery_commit on museum.security_events;
+              drop function museum.test_delay_recovery_commit()`)
+          }
+          const recovery = context(response)
+          secretValues.push(recovery.csrfToken, recovery.cookie.split('=')[1])
+          const { serverTime, expiresAt } = response.json()
+          const { rows: [stored] } = await client.query<{ created_at: Date; expires_at: Date }>(
+            `select created_at, expires_at from museum.sessions where user_id = $1 and state = 'mfa_recovery'`, [target.id])
+          assert.equal(Date.parse(expiresAt), stored.expires_at.getTime())
+          assert.equal(stored.expires_at.getTime() - stored.created_at.getTime(), 3_600_000)
+          assert.ok(Date.parse(serverTime) - stored.created_at.getTime() >= 100)
+          assert.ok(Date.parse(serverTime) < Date.parse(expiresAt))
+        } finally {
+          await delayed.close()
+        }
       })
 
       await t.test('grant status, atomic replacement and conditional revocation preserve role and expiry rules', async () => {

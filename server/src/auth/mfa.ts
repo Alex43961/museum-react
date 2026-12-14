@@ -59,12 +59,17 @@ export function createMfa(config: EnabledAuthConfig, sessions: ReturnType<typeof
       }
     },
 
-    async confirm(client: PoolClient, session: Session, at: Date, requestId: string, code: string) {
+    async confirm(client: PoolClient, session: Session, requestId: string, code: string) {
       const userId = session.user.id
-      const { rows: [row] } = await client.query<Envelope>(`select ciphertext, key_version
+      const { rows: [row] } = await client.query<Envelope & { created_at: Date; expires_at: Date }>(
+        `select ciphertext, key_version, created_at, expires_at
         from museum.mfa_totp_enrollments where user_id = $1 and session_id = $2
-        and created_at <= $3 and expires_at > $3`, [userId, session.id, at])
+        for update`, [userId, session.id])
       if (!row) return undefined
+      // The guard holds the account and session locks. Check time after also
+      // taking the enrollment lock, since retention can hold or delete that row.
+      const at = await sessions.now(client)
+      if (at < row.created_at || at >= row.expires_at || at >= session.expires_at) return undefined
       const secret = cipher.decrypt(row.ciphertext, row.key_version, `enrollment:${userId}:${session.id}`)
       try {
         const step = findTotpStep(secret, code, at)
@@ -136,7 +141,7 @@ export function createMfa(config: EnabledAuthConfig, sessions: ReturnType<typeof
       const issued = await sessions.issue(client, session.user, 'mfa_recovery', at, requestId)
       await recordSecurityEvent(client, requestId,
         { type: 'mfa_recovery_started', outcome: 'success', actor: userId, sessionId: issued.session.id, reason: method, count })
-      return issued
+      return { ...issued, responseClock: await sessions.responseClock(client) }
     },
 
     async regenerate(client: PoolClient, session: Session, at: Date, requestId: string) {

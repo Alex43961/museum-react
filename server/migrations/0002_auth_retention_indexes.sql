@@ -1,0 +1,2 @@
+CREATE INDEX "mail_outbox_completed_idx" ON "museum"."mail_outbox" USING btree ("completed_at") WHERE "museum"."mail_outbox"."status" <> 'pending' and "museum"."mail_outbox"."lease_id" is null;--> statement-breakpoint
+CREATE INDEX "sessions_user_idx" ON "museum"."sessions" USING btree ("user_id");
