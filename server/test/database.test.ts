@@ -197,12 +197,27 @@ test('upgrading from 0000 preserves data and a failed batch rolls back schema an
         assert.deepEqual((await client.query(history)).rows, expected.slice(0, 2))
         await client.query(`insert into museum.users (email) values ('migration-fixture@example.test')`)
 
+        await writeFile(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, 3) }))
+        await applyMigrations(databaseUrl, assets)
+        assert.deepEqual((await client.query(history)).rows, expected.slice(0, 3))
+        await client.query(`insert into museum.users (email, display_name, password_hash, email_verified_at)
+          values ('category-upgrade@example.test', 'Upgrade fixture', 'fixture', now())`)
+        await client.query(`insert into museum.sessions (user_id, digest, state, created_at, last_seen_at, expires_at)
+          select id, decode(repeat('ab', 32), 'hex'), 'authenticated', now(), now(), now() + interval '1 hour'
+          from museum.users where email = 'category-upgrade@example.test'`)
+        const fixture = `select u.id as user_id, u.email, u.role, s.id as session_id, s.digest, s.state, s.expires_at
+          from museum.users u join museum.sessions s on s.user_id = u.id where u.email = 'category-upgrade@example.test'`
+        const authorizationBefore = (await client.query(fixture)).rows
         await writeFile(journalPath, JSON.stringify(journal))
+        await confirmTarget()
         await applyMigrations(databaseUrl, assets)
         assert.deepEqual((await client.query(history)).rows, expected)
         assert.deepEqual((await client.query(readFixture)).rows, existingRows)
-        assert.deepEqual((await client.query('select email from museum.users')).rows,
+        assert.deepEqual((await client.query("select email from museum.users where email = 'migration-fixture@example.test'")).rows,
           [{ email: 'migration-fixture@example.test' }])
+        assert.equal(authorizationBefore.length, 1)
+        assert.deepEqual((await client.query(fixture)).rows, authorizationBefore)
+        assert.equal((await client.query('select id from museum.categories')).rowCount, 4)
         assert.deepEqual((await client.query(`select to_regclass('museum.mail_outbox_completed_idx') is not null as mail,
           to_regclass('museum.sessions_user_idx') is not null as sessions`)).rows, [{ mail: true, sessions: true }])
         assert.deepEqual((await client.query('select id from museum.admin_bootstrap')).rows, [{ id: 1 }])

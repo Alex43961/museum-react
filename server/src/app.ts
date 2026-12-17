@@ -16,10 +16,13 @@ import { registerSessionRoutes } from './auth/session-routes.js'
 import { createSessions } from './auth/sessions.js'
 import type { EnabledAuthConfig } from './auth-config.js'
 import { describeDatabaseError } from './db/diagnostics.js'
+import { registerCategoryRoutes } from './editorial/category-routes.js'
 
 export function buildApp(databaseUrl: string, options: {
   auth?: { config: EnabledAuthConfig; delivery: MailDelivery; clock?: () => Date }
   logStream?: Writable
+  // Stage 7.2 checks deletion only on isolated databases without article links.
+  allowDeletingUnlinkedCategories?: boolean
 } = {}) {
   const proxy = options.auth?.config.trustedProxyIp
   const trustedPeer = proxy && canonicalIp(proxy)
@@ -52,7 +55,9 @@ export function buildApp(databaseUrl: string, options: {
       limits,
       windowSeconds: config.rateLimits.windowSeconds,
     })
-    registerSessionRoutes(app, config, createSessions(pool, config, passwords, limits, auth.clock), limits)
+    const sessions = createSessions(pool, config, passwords, limits, auth.clock)
+    registerSessionRoutes(app, config, sessions, limits)
+    registerCategoryRoutes(app, config, sessions, options.allowDeletingUnlinkedCategories === true)
     return createMailOutbox(pool, mail, delivery, (event) => {
       if (event.state === 'sent') app.log.info(event, 'Auth mail queue')
       else app.log.warn(event, 'Auth mail queue')

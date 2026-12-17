@@ -23,7 +23,7 @@
     "server:db:migrate": "node --env-file-if-exists=server/.env.postgres.local server/dist/src/db/migrate.js",
     "server:admin": "node server/dist/src/auth/admin-cli.js",
     "server:test": "npm run server:build && node --test server/dist/test/auth-unit.test.js server/dist/test/config.test.js server/dist/test/health.test.js server/dist/test/shutdown.test.js",
-    "server:test:db": "npm run server:build && node --test --test-isolation=none server/dist/test/auth.test.js server/dist/test/database.test.js server/dist/test/docker-run.test.js server/dist/test/mfa.test.js server/dist/test/retention.test.js server/dist/test/sessions.test.js",
+    "server:test:db": "npm run server:build && node --test --test-isolation=none server/dist/test/auth.test.js server/dist/test/categories.test.js server/dist/test/database.test.js server/dist/test/docker-run.test.js server/dist/test/mfa.test.js server/dist/test/retention.test.js server/dist/test/sessions.test.js",
     "server:test:db:cleanup": "node server/dist/test/docker-cleanup.js",
     "server:test:all": "npm run server:build && node --test --test-isolation=none \"server/dist/test/*.test.js\""
   },

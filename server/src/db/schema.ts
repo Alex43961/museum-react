@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import {
-  bigint, check, customType, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text,
-  timestamp, unique, uniqueIndex, uuid,
+  bigint, boolean, check, customType, foreignKey, index, integer, jsonb, pgSchema, primaryKey,
+  smallint, text, timestamp, unique, uniqueIndex, uuid, varchar, type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 
 export const museum = pgSchema('museum')
@@ -231,4 +231,135 @@ export const adminBootstrap = museum.table('admin_bootstrap', {
 }, (table) => [
   check('admin_bootstrap_singleton', sql`${table.id} = 1`),
   check('admin_bootstrap_claim', sql`(${table.firstAdminUserId} is null) = (${table.claimedAt} is null)`),
+])
+
+export const editorActors = museum.table('editor_actors', {
+  id: uuid('id').primaryKey(),
+  userId: uuid('user_id').references(() => users.id, { onUpdate: 'restrict', onDelete: 'set null' }),
+  kind: text('kind').notNull(),
+  createdAt: date('created_at').notNull().defaultNow(),
+}, (table) => [
+  unique('editor_actors_user_unique').on(table.userId),
+  uniqueIndex('editor_actors_system_idx').on(table.kind).where(sql`${table.kind} = 'system'`),
+  check('editor_actors_kind', sql`${table.kind} in ('editor', 'system')`),
+  check('editor_actors_system_user', sql`${table.kind} <> 'system' or ${table.userId} is null`),
+])
+
+export const categoryCatalog = museum.table('category_catalog', {
+  id: smallint('id').primaryKey().default(1),
+  revision: bigint('revision', { mode: 'bigint' }).notNull().default(sql`1`),
+}, (table) => [
+  check('category_catalog_singleton', sql`${table.id} = 1`),
+  check('category_catalog_revision', sql`${table.revision} > 0`),
+])
+
+export const categories = museum.table('categories', {
+  id: uuid('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description'),
+  currentSlug: varchar('current_slug', { length: 100 }).notNull(),
+  position: bigint('position', { mode: 'bigint' }).notNull(),
+  visible: boolean('visible').notNull().default(true),
+  revision: bigint('revision', { mode: 'bigint' }).notNull().default(sql`1`),
+  createdAt: date('created_at').notNull().defaultNow(),
+  updatedAt: date('updated_at').notNull().defaultNow(),
+  coverMediaId: uuid('cover_media_id'),
+  coverAlt: text('cover_alt'),
+  fallbackArt: text('fallback_art', { enum: ['museum', 'vessel', 'document', 'album'] }).default('museum'),
+}, (table) => [
+  // Deferral on these two constraints is supplied by the SQL migration.
+  unique('categories_position_unique').on(table.position),
+  foreignKey({
+    name: 'categories_current_slug_fk',
+    columns: [table.id, table.currentSlug],
+    foreignColumns: [categorySlugs.categoryId, categorySlugs.slug],
+  }).onUpdate('no action').onDelete('no action'),
+  index('categories_visible_position_idx').on(table.position, table.id).where(sql`${table.visible}`),
+  check('categories_name_nonempty', sql`btrim(${table.name}) <> ''`),
+  check('categories_slug_format', sql`${table.currentSlug} COLLATE "C" ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+  check('categories_position_nonnegative', sql`${table.position} >= 0`),
+  check('categories_revision_positive', sql`${table.revision} > 0`),
+  check('categories_fallback_art', sql`${table.fallbackArt} in ('museum', 'vessel', 'document', 'album')`),
+  check('categories_cover_disabled', sql`${table.coverMediaId} is null and ${table.coverAlt} is null`),
+])
+
+export const categorySlugs = museum.table('category_slugs', {
+  slug: varchar('slug', { length: 100 }).primaryKey(),
+  categoryId: uuid('category_id').references((): AnyPgColumn => categories.id, { onUpdate: 'restrict', onDelete: 'restrict' }),
+  registeredAt: date('registered_at').notNull().defaultNow(),
+  supersededAt: date('superseded_at'),
+  retiredAt: date('retired_at'),
+}, (table) => [
+  unique('category_slugs_owner_slug_unique').on(table.categoryId, table.slug),
+  uniqueIndex('category_slugs_one_unreplaced').on(table.categoryId)
+    .where(sql`${table.categoryId} is not null and ${table.supersededAt} is null`),
+  check('category_slugs_format', sql`${table.slug} COLLATE "C" ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+  check('category_slugs_retirement', sql`(${table.categoryId} is null) = (${table.retiredAt} is not null)`),
+])
+
+export const editorialCommands = museum.table('editorial_commands', {
+  actorId: uuid('actor_id').notNull().references(() => editorActors.id, { onUpdate: 'restrict', onDelete: 'restrict' }),
+  operationId: uuid('operation_id').notNull(),
+  operation: text('operation').notNull(),
+  sourceFingerprint: bytes('source_fingerprint'),
+  requestHash: bytes('request_hash').notNull(),
+  resourceId: uuid('resource_id').notNull(),
+  httpStatus: smallint('http_status').notNull(),
+  result: jsonb('result').notNull(),
+  createdAt: date('created_at').notNull(),
+  expiresAt: date('expires_at'),
+}, (table) => [
+  primaryKey({ columns: [table.actorId, table.operationId] }),
+  index('editorial_commands_expiry_idx').on(table.expiresAt, table.actorId, table.operationId)
+    .where(sql`${table.expiresAt} is not null`),
+  check('editorial_commands_operation', sql`${table.operation} in (
+    'article_create', 'draft_save', 'article_publish', 'article_unpublish', 'version_restore',
+    'article_trash', 'article_restore_from_trash', 'category_create', 'category_update',
+    'category_reorder', 'category_visibility', 'category_delete', 'draft_import')`),
+  check('editorial_commands_hash_size', sql`octet_length(${table.requestHash}) = 32`),
+  check('editorial_commands_fingerprint', sql`
+    (${table.operation} = 'draft_import') = (${table.sourceFingerprint} is not null)
+    and (${table.sourceFingerprint} is null or octet_length(${table.sourceFingerprint}) = 32)`),
+  check('editorial_commands_result_object', sql`jsonb_typeof(${table.result}) = 'object'`),
+  check('editorial_commands_status', sql`${table.httpStatus} = case
+    when ${table.operation} in ('article_create', 'article_publish', 'category_create', 'draft_import') then 201
+    when ${table.operation} = 'category_delete' then 204 else 200 end`),
+  check('editorial_commands_expiry', sql`
+    (${table.operation} = 'draft_save' and ${table.expiresAt} is not null and ${table.expiresAt} > ${table.createdAt})
+    or (${table.operation} <> 'draft_save' and ${table.expiresAt} is null)`),
+])
+
+export const editorialSaveRetention = museum.table('editorial_save_retention', {
+  id: smallint('id').primaryKey().default(1),
+  purgedThrough: date('purged_through').notNull().default(sql`'-infinity'::timestamptz`),
+}, (table) => [
+  check('editorial_save_retention_singleton', sql`${table.id} = 1`),
+])
+
+export const editorialEvents = museum.table('editorial_events', {
+  id: bigint('id', { mode: 'bigint' }).primaryKey().generatedAlwaysAsIdentity(),
+  occurredAt: date('occurred_at').notNull(),
+  actorId: uuid('actor_id').notNull().references(() => editorActors.id, { onUpdate: 'restrict', onDelete: 'restrict' }),
+  operationId: uuid('operation_id').notNull(),
+  requestId: text('request_id').notNull(),
+  action: text('action').notNull(),
+  targetKind: text('target_kind').notNull(),
+  targetId: uuid('target_id'),
+  versionNo: integer('version_no'),
+  metadata: jsonb('metadata').notNull().default({}),
+}, (table) => [
+  index('editorial_events_target_idx').on(table.targetKind, table.targetId, table.occurredAt.desc(), table.id.desc()),
+  index('editorial_events_actor_idx').on(table.actorId, table.occurredAt.desc(), table.id.desc()),
+  index('editorial_events_time_idx').on(table.occurredAt, table.id),
+  check('editorial_events_action', sql`${table.action} in (
+    'article_created', 'draft_saved_manually', 'article_published', 'article_unpublished',
+    'version_restored', 'article_trashed', 'article_restored_from_trash', 'category_created',
+    'category_updated', 'category_slug_changed', 'category_hidden', 'category_shown',
+    'category_reordered', 'category_deleted', 'draft_imported')`),
+  check('editorial_events_target', sql`
+    (${table.targetKind} in ('article', 'category') and ${table.targetId} is not null)
+    or (${table.targetKind} = 'catalog' and ${table.targetId} is null)`),
+  check('editorial_events_version', sql`
+    ${table.versionNo} is null or (${table.targetKind} = 'article' and ${table.versionNo} > 0)`),
+  check('editorial_events_metadata', sql`jsonb_typeof(${table.metadata}) = 'object'`),
 ])
