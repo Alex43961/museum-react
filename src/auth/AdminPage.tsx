@@ -52,7 +52,7 @@ function Users() {
     }}>Спробувати знову</button></> : !page && <p role="status">Завантажуємо користувачів…</p>}
     {page && <ul className="space-y-2">
       {page.users.map((user) => <li key={user.id} className="break-words border-b border-stone-300 pb-2">
-        <Link className="font-medium underline" to={`/admin/users/${encodeURIComponent(user.id)}`}>
+        <Link className="museum-text-link font-medium underline" to={`/admin/users/${encodeURIComponent(user.id)}`}>
           {user.displayName ?? user.email}
         </Link>
         {' — '}{roles[user.role]}{user.blockedAt && ' · заблоковано'}
@@ -285,7 +285,7 @@ function Details({ id }: { id: string }) {
     return () => { active = false }
   }, [path, attempt])
   return <Panel title={user?.displayName ?? 'Обліковий запис'}>
-    <Link className="underline" to="/admin/users">До списку користувачів</Link>
+    <Link className="museum-text-link underline" to="/admin/users">До списку користувачів</Link>
     {error ? <><Notice error={error} /><button className={buttonClass} onClick={() => {
       setError(undefined)
       setAttempt(attempt + 1)

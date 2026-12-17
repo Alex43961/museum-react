@@ -19,8 +19,8 @@ const extensions = [
 ]
 
 const controlClass =
-  'rounded border border-stone-300 bg-white px-3 py-2 text-sm ' +
-  'hover:bg-stone-100 disabled:opacity-40 aria-pressed:bg-stone-200'
+  'min-h-11 max-w-full rounded-museum border border-museum-field bg-museum-paper px-3 py-2 text-sm ' +
+  'hover:bg-museum-mist disabled:opacity-60 aria-pressed:bg-museum-pale'
 
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp']
 const maxImageSize = 3 * 1024 * 1024
@@ -43,7 +43,7 @@ export default function ArticleEditor({
       attributes: {
         'aria-label': 'Текст статті',
         class:
-          'break-words leading-relaxed outline-none ' +
+          'wrap-anywhere leading-relaxed focus-visible:outline-offset-[-3px] ' +
           '[&_p]:my-3 [&_h2]:mt-6 [&_h2]:text-2xl [&_h2]:font-bold ' +
           '[&_h3]:mt-4 [&_h3]:text-xl [&_h3]:font-bold ' +
           '[&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6 ' +
@@ -119,11 +119,11 @@ export default function ArticleEditor({
         Текст статті
       </h2>
 
-      <div className="rounded-lg border border-stone-300 bg-white focus-within:border-emerald-800">
+      <div className="museum-card focus-within:border-museum-action">
         <div
           role="group"
           aria-label="Форматування тексту"
-          className="flex flex-wrap gap-2 border-b border-stone-200 bg-stone-50 p-3"
+          className="flex flex-wrap gap-2 rounded-t-museum border-b border-museum-line bg-museum-mist p-3"
         >
           <select
             aria-label="Тип абзацу"
@@ -209,13 +209,13 @@ export default function ArticleEditor({
           className="[&_.tiptap]:min-h-56 [&_.tiptap]:px-4 [&_.tiptap]:py-3"
         />
 
-        <div className="space-y-2 border-t border-stone-200 p-3 text-sm">
+        <div className="space-y-2 border-t border-museum-line p-3 text-sm">
           <label className="block">
             Опис фото
             <input
               value={imageAlt}
               onChange={(event) => setImageAlt(event.target.value)}
-              className="ml-2 rounded border border-stone-300 px-2 py-1"
+              className="museum-field mt-1 block"
             />
           </label>
           <label className="block">
@@ -224,10 +224,10 @@ export default function ArticleEditor({
               type="file"
               accept="image/jpeg,image/png,image/webp"
               onChange={insertImage}
-              className="ml-2 max-w-full"
+              className="mt-1 block min-h-11 w-full"
             />
           </label>
-          {imageError && <p role="alert" className="text-red-700">{imageError}</p>}
+          {imageError && <p role="alert" className="text-museum-error">{imageError}</p>}
         </div>
       </div>
 

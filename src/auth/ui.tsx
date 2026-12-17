@@ -2,12 +2,11 @@ import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { errorText } from './api'
 import { useAction } from './hooks'
 
-export const buttonClass = 'min-h-11 rounded bg-emerald-900 px-4 py-2 font-medium text-white hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60'
-const fieldClass = 'min-h-11 w-full rounded border border-stone-500 bg-white px-3 py-2 text-stone-900 focus-visible:outline-2 focus-visible:outline-emerald-800'
+export const buttonClass = 'museum-button'
 
 export function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="mx-auto w-full max-w-3xl space-y-5 rounded border border-stone-300 bg-[#fbf5e9] p-4 text-stone-900 sm:p-8">
-    <h1 className="font-serif text-2xl font-bold">{title}</h1>
+  return <section className="museum-card mx-auto w-full max-w-museum-reading space-y-5 p-4 sm:p-8">
+    <h1 className="museum-title text-museum-card">{title}</h1>
     {children}
   </section>
 }
@@ -15,7 +14,7 @@ export function Panel({ title, children }: { title: string; children: ReactNode 
 export function Field({ label, id, ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string; id: string }) {
   return <div className="space-y-1">
     <label className="block font-medium" htmlFor={id}>{label}</label>
-    <input className={fieldClass} id={id} {...input} />
+    <input className="museum-field" id={id} {...input} />
   </div>
 }
 
@@ -35,7 +34,7 @@ export function Code({ id }: { id: string }) {
 }
 
 export function Notice({ error }: { error: unknown }) {
-  return error ? <p role="alert" className="text-red-900">{errorText(error)}</p> : null
+  return error ? <p role="alert" className="text-museum-error">{errorText(error)}</p> : null
 }
 
 export function SecretText({ text, filename }: { text: string; filename?: string }) {
@@ -58,7 +57,7 @@ export function SecretText({ text, filename }: { text: string; filename?: string
       })}>Копіювати</button>
       {filename && <button className={buttonClass} type="button" onClick={download}>Зберегти файл</button>}
     </div>
-    {copied && <p role="status">Скопійовано. Очистьте буфер обміну після використання.</p>}
+    {copied && <p role="status" className="text-museum-success">Скопійовано. Очистьте буфер обміну після використання.</p>}
     <Notice error={action.error} />
   </div>
 }

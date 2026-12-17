@@ -19,6 +19,8 @@ dist-ssr
 /server/.docker-test-runs/
 
 # Editor directories and files
+/opencode.json
+/.serena/
 .vscode/*
 !.vscode/extensions.json
 .idea

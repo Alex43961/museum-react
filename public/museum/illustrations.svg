@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="album" viewBox="0 0 360 180">
+    <path fill="#d5eeea" d="M0 0h360v180H0z"/>
+    <circle cx="180" cy="90" r="70" fill="#90c7bf"/>
+    <rect x="110" y="39" width="141" height="104" rx="7" fill="#eaf5f5" stroke="#14566b" stroke-width="3"/>
+    <path d="M123 123V58h114v65zm0 0 31-33 22 19 23-25 38 39" fill="none" stroke="#237e94" stroke-width="3" stroke-linejoin="round"/>
+    <circle cx="182" cy="77" r="9" fill="#237e94"/>
+  </symbol>
+  <symbol id="document" viewBox="0 0 360 180">
+    <path fill="#eaf5f5" d="M0 0h360v180H0z"/>
+    <circle cx="180" cy="90" r="70" fill="#90c7bf"/>
+    <path d="M134 32h62l30 30v85h-92z" fill="#fff" stroke="#14566b" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M196 32v30h30m-75 19h58m-58 15h58m-58 15h43m-43 15h35" fill="none" stroke="#237e94" stroke-width="3"/>
+  </symbol>
+  <symbol id="vessel" viewBox="0 0 360 180">
+    <path fill="#d5eeea" d="M0 0h360v180H0z"/>
+    <circle cx="180" cy="90" r="70" fill="#90c7bf"/>
+    <path d="M159 43h42v16h-42zM165 59v16c-23 10-31 20-31 35 0 20 17 31 46 31s46-11 46-31c0-15-8-25-31-35V59" fill="#eaf5f5" stroke="#14566b" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M136 105h88m-85 16h82" fill="none" stroke="#237e94" stroke-width="3"/>
+  </symbol>
+  <symbol id="coin" viewBox="0 0 360 180">
+    <path fill="#eaf5f5" d="M0 0h360v180H0z"/>
+    <circle cx="180" cy="90" r="70" fill="#90c7bf"/>
+    <circle cx="180" cy="90" r="49" fill="#d5eeea" stroke="#14566b" stroke-width="3"/>
+    <circle cx="180" cy="90" r="39" fill="none" stroke="#237e94" stroke-width="2" stroke-dasharray="3 4"/>
+    <path d="m180 64 7 19 20 1-15 13 5 19-17-11-17 11 5-19-15-13 20-1z" fill="#237e94"/>
+  </symbol>
+  <symbol id="museum" viewBox="0 0 360 180">
+    <path fill="#d5eeea" d="M0 0h360v180H0z"/>
+    <circle cx="180" cy="90" r="70" fill="#90c7bf"/>
+    <path d="m120 73 60-34 60 34zm11 11h98v46h-98zm-9 46h116v11H122z" fill="#eaf5f5" stroke="#14566b" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M150 92v31m20-31v31m20-31v31m20-31v31" stroke="#237e94" stroke-width="5"/>
+  </symbol>
+</svg>

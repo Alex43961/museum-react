@@ -89,7 +89,7 @@ function Countdown({ expiresAt }: { expiresAt: number }) {
 function ExpiredMfa() {
   return <Panel title="Сеанс перевірки завершився">
     <p>Увійдіть знову. Якщо одноразовий дозвіл уже використано, запросіть новий або скористайтеся іншим чинним способом.</p>
-    <Link className="underline" to="/login">До входу</Link>
+    <Link className="museum-text-link underline" to="/login">До входу</Link>
   </Panel>
 }
 
@@ -220,7 +220,7 @@ export default function MfaPage({ manage = false }: { manage?: boolean }) {
     if (result?.version === version) return <Panel title="Нові резервні коди">
       <p>Збережіть ці одноразові коди в захищеному місці. Побачити цей набір повторно неможливо.</p>
       <SecretText text={result.codes.join('\n')} filename="museum-recovery-codes.txt" />
-      <Link className="underline" to="/account" onClick={() => setResult(undefined)}>Збережено, до кабінету</Link>
+      <Link className="museum-text-link underline" to="/account" onClick={() => setResult(undefined)}>Збережено, до кабінету</Link>
     </Panel>
     if (confirming && !manage) return <SessionLoading />
     if (!manage) return <Navigate to="/account" replace />

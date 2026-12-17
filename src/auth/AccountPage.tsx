@@ -34,7 +34,7 @@ export default function AccountPage() {
       <div><dt className="font-semibold">Електронна адреса</dt><dd>{email || 'Завантажуємо…'}</dd></div>
       <div><dt className="font-semibold">Роль</dt><dd>{roles[user.role]}</dd></div>
     </dl>
-    {user.role !== 'user' && <Link className="underline" to="/account/mfa">Керувати двофакторним захистом</Link>}
+    {user.role !== 'user' && <Link className="museum-text-link underline" to="/account/mfa">Керувати двофакторним захистом</Link>}
     <section className="space-y-3">
       <h2 className="text-lg font-semibold">Активні сеанси</h2>
       {loadError ? <><Notice error={loadError} /><button className={buttonClass} disabled={action.busy} onClick={() => {

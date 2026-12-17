@@ -58,8 +58,11 @@ async function login(page, user, supplied = password) {
 }
 
 async function logout(page) {
-  await page.getByRole('button', { name: 'Вийти', exact: true }).click()
-  await expect(page.getByRole('link', { name: 'Увійти', exact: true })).toBeVisible()
+  const navigation = page.getByRole('navigation', { name: 'Обліковий запис' })
+  const toggle = navigation.getByRole('button', { name: 'Обліковий запис' })
+  await toggle.click()
+  await navigation.getByRole('button', { name: 'Вийти', exact: true }).click()
+  await expect(navigation.getByRole('link', { name: 'Увійти', exact: true })).toBeVisible()
 }
 
 function totpOutput(secret, time) {
@@ -123,12 +126,39 @@ async function noWebSecrets(page) {
   }))).toEqual({ local: 0, session: 0, credentialsVisible: false })
 }
 
+async function checkMobileAccountNavigation(page, allowedLink) {
+  const previousViewport = page.viewportSize()
+  await page.setViewportSize({ width: 320, height: 640 })
+  try {
+    const navigation = page.getByRole('navigation', { name: 'Обліковий запис' })
+    const toggle = navigation.getByRole('button', { name: 'Обліковий запис' })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(navigation.getByRole('link', { name: 'Мій кабінет' })).toBeHidden()
+    await toggle.focus()
+    await page.keyboard.press('Enter')
+    await expect(navigation.getByRole('link', { name: 'Мій кабінет' })).toBeVisible()
+    await expect(navigation.getByRole('button', { name: 'Вийти' })).toBeVisible()
+    for (const name of ['Редактор статей', 'Користувачі']) {
+      await expect(navigation.getByRole('link', { name })).toHaveCount(name === allowedLink ? 1 : 0)
+    }
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    await page.keyboard.press('Tab')
+    await expect(navigation.getByRole('link', { name: 'Мій кабінет' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(toggle).toBeFocused()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  } finally {
+    await page.setViewportSize(previousViewport)
+  }
+}
+
 test('email registration, authenticated profile, secure cookie, logout and password reset', async ({ page, museum }) => {
   const user = account('Відвідувач')
   await register(page, museum, user)
   await login(page, user)
   await expect(page).toHaveURL(`${origin}/account`)
   await expect(page.getByText(user.email, { exact: true })).toBeVisible()
+  await checkMobileAccountNavigation(page)
   const cookie = (await page.context().cookies(origin)).find(({ name }) => name === sessionCookie)
   expect(Boolean(cookie?.secure && cookie?.httpOnly && cookie?.sameSite === 'Lax' && cookie?.path === '/')).toBe(true)
   await noWebSecrets(page)
@@ -168,6 +198,7 @@ test('bootstrap, QR/TOTP, role boundaries, editor grant, recovery and MFA expiry
     await expect(page).toHaveURL(`${origin}/mfa`)
     await code(page, museum, factor.secret, 'Продовжити')
     await expect(page).toHaveURL(`${origin}/account`)
+    await checkMobileAccountNavigation(page, 'Користувачі')
     await page.goto('/admin/articles')
     await expect(page.getByRole('heading', { name: 'Доступ обмежено' })).toBeVisible()
     await register(editorial, museum, editor)
@@ -281,11 +312,14 @@ test('bootstrap, QR/TOTP, role boundaries, editor grant, recovery and MFA expiry
     await expect(editorial.getByRole('alert')).toContainText('Код недійсний')
     await redeem(editorial, 'Одноразовий дозвіл', grant)
     const editorFactor = await enroll(editorial, museum, 30)
+    await checkMobileAccountNavigation(editorial, 'Редактор статей')
     await editorial.goto('/admin/users')
     await expect(editorial.getByRole('heading', { name: 'Доступ обмежено' })).toBeVisible()
     await editorial.goto('/admin/articles')
     await expect(editorial.getByRole('heading', { name: 'Редактор статті' })).toBeVisible()
     await expect(editorial.locator('[contenteditable="true"][aria-label="Текст статті"]')).toBeVisible()
+    await editorial.setViewportSize({ width: 320, height: 640 })
+    await expect.poll(() => editorial.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
     await editorial.getByLabel('Заголовок', { exact: true }).fill('і\u0308👨‍👩‍👧‍👦')
     await expect(editorial.getByText('Символів: 2', { exact: true })).toBeVisible()
     await editorial.getByLabel('Заголовок', { exact: true }).fill('Чернетка для перевірки')
@@ -305,6 +339,9 @@ test('bootstrap, QR/TOTP, role boundaries, editor grant, recovery and MFA expiry
     museum.advance(301_000)
     await code(editorial, museum, editorFactor.secret, 'Продовжити')
     await expect(editorial.getByRole('heading', { name: 'Сеанс перевірки завершився' })).toBeVisible()
+    const backToLogin = await editorial.getByRole('link', { name: 'До входу', exact: true }).boundingBox()
+    expect(backToLogin?.width).toBeGreaterThanOrEqual(44)
+    expect(backToLogin?.height).toBeGreaterThanOrEqual(44)
 
     await login(page, admin)
     await expect(page).toHaveURL(`${origin}/mfa`)
@@ -426,4 +463,71 @@ test('invalid cookie recovery and login serialize across tabs; missing browser f
       await limited.close()
     }
   }
+})
+
+test('public pages remain usable during a session service outage and recover without a manual check', async ({ page, museum }) => {
+  expect(museum).toBeDefined()
+  await page.clock.install()
+  let release
+  const delayed = new Promise((resolve) => { release = resolve })
+  const sessionPath = '**/api/v1/auth/me'
+  await page.route(sessionPath, async (route) => {
+    await delayed
+    await route.fulfill({ status: 503, json: { code: 'auth_unavailable' } })
+  })
+  await page.goto('/')
+  const header = page.getByRole('banner')
+  const signIn = header.getByRole('link', { name: 'Увійти', exact: true })
+  try {
+    await expect(header.getByRole('status')).toHaveText('Перевіряємо сеанс…')
+    await expect(page.getByRole('heading', { name: 'Відкривайте історію Павлограда' })).toBeVisible()
+    await expect(signIn).toHaveCount(0)
+  } finally {
+    release()
+  }
+  await expect(header.getByRole('status')).toHaveText('Вхід тимчасово недоступний')
+  await expect(signIn).toHaveCount(0)
+  await expect(header.getByRole('button', { name: 'Перевірити сеанс' })).toHaveCount(0)
+  await page.getByRole('main').getByRole('link', { name: 'Читати статтю' }).click()
+  await expect(page.getByRole('heading', { name: 'Що розповідають старі фотографії Павлограда' })).toBeVisible()
+  await page.unroute(sessionPath)
+
+  await page.clock.fastForward(60_000)
+  await expect(signIn).toBeVisible()
+  const csrfPath = '**/api/v1/auth/csrf'
+  await page.route(csrfPath, (route) => route.abort('connectionfailed'))
+  await page.clock.fastForward(60_000)
+  await expect(header.getByRole('status')).toHaveText('Вхід тимчасово недоступний')
+  await expect(signIn).toHaveCount(0)
+  await page.unroute(csrfPath)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(signIn).toBeVisible()
+})
+
+test('a public tab detects idle session expiry without extending the deadline', async ({ page, museum }) => {
+  const user = account('Сплив строку сеансу')
+  await register(page, museum, user)
+  await login(page, user)
+  await expect(page).toHaveURL(`${origin}/account`)
+  await page.clock.install()
+  await page.goto('/')
+  const menu = page.getByRole('button', { name: 'Обліковий запис' })
+  await expect(menu).toBeVisible()
+
+  const reads = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/auth/me') reads.push(true)
+  })
+  museum.advance(23 * 3_600_000 + 59 * 60_000)
+  const probe = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/auth/csrf')
+  await page.clock.fastForward(60_000)
+  expect((await probe).status()).toBe(200)
+  await expect(menu).toBeVisible()
+  expect(reads).toHaveLength(0)
+
+  museum.advance(2 * 60_000)
+  await page.clock.fastForward(60_000)
+  await expect(page.getByRole('link', { name: 'Увійти', exact: true })).toBeVisible()
+  await expect(menu).toHaveCount(0)
+  expect((await page.context().cookies(origin)).some(({ name }) => name === sessionCookie)).toBe(false)
 })

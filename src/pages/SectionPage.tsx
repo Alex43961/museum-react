@@ -1,7 +1,21 @@
-export default function SectionPage({ title }: { title: string }) {
+type SectionPageProps = {
+  label: string
+  summary?: string
+  address?: string
+  links?: readonly { label: string; href: string }[]
+}
+
+export default function SectionPage({ label, summary, address, links }: SectionPageProps) {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-8">
-      <h1 className="font-serif text-4xl font-bold">{title}</h1>
-    </div>
+    <section className="museum-container space-y-4 py-museum-section">
+      <h1 className="museum-title text-museum-display">{label}</h1>
+      {address && <address className="font-semibold not-italic">{address}</address>}
+      {summary && <p className="max-w-prose leading-relaxed text-museum-muted">{summary}</p>}
+      {links && (
+        <ul className="flex flex-wrap gap-x-5">
+          {links.map(({ label, href }) => <li key={href}><a href={href} className="museum-link">{label}</a></li>)}
+        </ul>
+      )}
+    </section>
   )
 }

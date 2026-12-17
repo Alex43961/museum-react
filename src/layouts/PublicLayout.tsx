@@ -6,7 +6,7 @@ export default function PublicLayout() {
   return (
     <div className="flex min-h-dvh flex-col">
       <Header />
-      <main className="flex-1 bg-[#fbf5e9] text-stone-900">
+      <main id="museum-content" tabIndex={-1} className="min-w-0 flex-1">
         <Outlet />
       </main>
       <Footer />

@@ -40,7 +40,7 @@ export function createSessionClient(api = request, lock: Lock, notify = () => {}
       if (profile.state === 'authenticated' && !profile.user.email) throw new ApiError(503, 'auth_unavailable')
       return profile
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) return { state: 'guest' }
+      if (error instanceof ApiError && error.status === 401 && error.code === 'authentication_required') return { state: 'guest' }
       throw error
     }
   }
@@ -51,11 +51,22 @@ export function createSessionClient(api = request, lock: Lock, notify = () => {}
     publish(session, csrfFrom(result))
   }
 
-  function refresh(afterCurrent = false): Promise<void> {
-    if (pending && afterCurrent) return pending.then(() => refresh())
-    if (!pending) pending = lock(synchronize).catch(() => publish({ state: 'unavailable' }))
+  function reconcile(action: () => Promise<void>): Promise<void> {
+    if (!pending) pending = lock(action).catch(() => publish({ state: 'unavailable' }))
       .finally(() => { pending = undefined })
     return pending
+  }
+
+  function refresh(afterCurrent = false): Promise<void> {
+    if (pending && afterCurrent) return pending.then(() => refresh())
+    return reconcile(synchronize)
+  }
+
+  function checkContext() {
+    return reconcile(async () => {
+      // A passive check must not extend the session's idle deadline via /auth/me.
+      if (!csrf || csrfFrom(await api<Csrf>('/auth/csrf')) !== csrf) await synchronize()
+    })
   }
 
   async function mutate<T>(path: `/${string}`, { method = 'POST', body }: Mutation, outcome: Outcome = 'keep',
@@ -109,7 +120,7 @@ export function createSessionClient(api = request, lock: Lock, notify = () => {}
     }
   }
 
-  return { store, refresh, read, mutate }
+  return { store, refresh, checkContext, read, mutate }
 }
 
 export const channelName = 'museum:session'

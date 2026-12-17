@@ -66,6 +66,34 @@ test('reload restores server session without exposing a guest or retaining crede
   assert.equal(calls[1][1].recover, false)
 })
 
+test('passive context checks avoid touching sessions and reconcile a changed context', async () => {
+  const { client, calls, set } = fixture(authenticated)
+  await client.refresh()
+  calls.length = 0
+  await client.checkContext()
+  assert.deepEqual(calls, [['/auth/csrf', {}]])
+  assert.deepEqual(client.store.getState().session, authenticated)
+
+  calls.length = 0
+  set(guest)
+  await client.checkContext()
+  assert.deepEqual(calls, [['/auth/csrf', {}], ['/auth/me', {}], ['/auth/csrf', { recover: true }]])
+  assert.deepEqual(client.store.getState().session, guest)
+})
+
+test('a failed or unrecognized session check stays unavailable until the server confirms the context', async () => {
+  const { client, intercept } = fixture(authenticated)
+  intercept(() => Promise.reject(new ApiError(401, 'request_failed')))
+  await client.refresh()
+  assert.deepEqual(client.store.getState().session, { state: 'unavailable' })
+  intercept(undefined)
+  await client.checkContext()
+  assert.deepEqual(client.store.getState().session, authenticated)
+  intercept(() => Promise.reject(new ApiError(503, 'auth_unavailable')))
+  await client.checkContext()
+  assert.deepEqual(client.store.getState().session, { state: 'unavailable' })
+})
+
 test('ordinary login rotates the in-memory context and goes to a fixed internal route', async () => {
   const { client, calls } = fixture()
   await client.refresh()

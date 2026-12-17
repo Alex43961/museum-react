@@ -11,25 +11,25 @@ export default function AdminArticlesPage() {
     useArticleDraftStore()
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-8 text-stone-900 sm:px-8">
-      <Link to="/articles" className="underline underline-offset-4">
+    <main className="museum-container max-w-4xl py-8">
+      <Link to="/articles" className="museum-link">
         ← До статей
       </Link>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="font-serif text-3xl font-bold">Редактор статті</h1>
+        <h1 className="museum-title text-museum-heading">Редактор статті</h1>
         <button
           type="button"
           onClick={() => setShowPreview((current) => !current)}
-          className="rounded bg-[#20352e] px-4 py-2 text-white"
+          className="museum-button"
         >
           {showPreview ? 'До редагування' : 'Попередній перегляд'}
         </button>
       </div>
 
       {showPreview ? (
-        <article className="mt-6 rounded-lg bg-[#fbf5e9] p-6 sm:p-10">
-          <h2 className="mb-6 break-words font-serif text-4xl font-bold">
+        <article className="museum-card mt-6 bg-museum-mist p-4 sm:p-10">
+          <h2 className="museum-title mb-6 text-museum-heading">
             {title.trim() || 'Без заголовка'}
           </h2>
           <ArticleEditor key="preview" content={body} readOnly />
@@ -44,7 +44,7 @@ export default function AdminArticlesPage() {
               id="article-title"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              className="mt-1 block w-full rounded border border-stone-400 p-2"
+              className="museum-field mt-1 block"
             />
             <p className="mt-2 text-sm text-stone-600">
               Символів: {Array.from(titleSegments.segment(title)).length}
@@ -56,7 +56,7 @@ export default function AdminArticlesPage() {
           <button
             type="button"
             onClick={resetDraft}
-            className="rounded border border-stone-400 px-4 py-2"
+            className="museum-button"
           >
             Скинути зміни
           </button>

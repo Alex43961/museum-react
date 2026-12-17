@@ -31,8 +31,9 @@ export function LoginPage() {
       <Notice error={action.error} />
       <button className={buttonClass} disabled={action.busy}>{action.busy ? 'Входимо…' : 'Увійти'}</button>
     </form>
-    <nav aria-label="Допомога з входом" className="flex flex-wrap gap-4 underline">
-      <Link to="/password/forgot">Забули пароль?</Link><Link to="/register">Зареєструватися</Link>
+    <nav aria-label="Допомога з входом" className="flex flex-wrap gap-x-4">
+      <Link className="museum-text-link underline" to="/password/forgot">Забули пароль?</Link>
+      <Link className="museum-text-link underline" to="/register">Зареєструватися</Link>
     </nav>
   </Panel>
 }
@@ -59,6 +60,6 @@ export function MailPage({ reset = false }: { reset?: boolean }) {
         {action.busy ? 'Надсилаємо…' : accepted ? 'Надіслати повторно' : 'Надіслати лист'}
       </button>
     </form>
-    <Link className="underline" to="/login">До входу</Link>
+    <Link className="museum-text-link underline" to="/login">До входу</Link>
   </Panel>
 }

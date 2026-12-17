@@ -9,6 +9,7 @@ import HomePage from './pages/HomePage'
 import SectionPage from './pages/SectionPage'
 import ArticlesPage from './pages/ArticlesPage'
 import ArticlePage from './pages/ArticlePage'
+import { pages } from './data/site'
 const AdminArticlesPage = lazy(() => import('./pages/AdminArticlesPage'))
 const AdminPage = lazy(() => import('./auth/AdminPage'))
 
@@ -22,12 +23,11 @@ export default function App() {
         </Route>
         <Route element={<PublicLayout />}>
           <Route index element={<HomePage />} />
-          <Route path="collection" element={<SectionPage title="Колекція" />} />
-          <Route path="events" element={<SectionPage title="Заходи" />} />
+          {Object.values(pages).map(({ href, ...page }) => (
+            <Route key={href} path={href} element={<SectionPage {...page} />} />
+          ))}
           <Route path="articles" element={<ArticlesPage />} />
           <Route path="articles/:slug" element={<ArticlePage />} />
-          <Route path="visit" element={<SectionPage title="Відвідування" />} />
-          <Route path="contacts" element={<SectionPage title="Контакти" />} />
           <Route path="login" element={<LoginPage />} />
           <Route path="register" element={<MailPage />} />
           <Route path="password/forgot" element={<MailPage reset />} />
@@ -40,7 +40,7 @@ export default function App() {
             <Route path="admin/users" element={<Suspense fallback={<SessionLoading />}><AdminPage /></Suspense>} />
             <Route path="admin/users/:id" element={<Suspense fallback={<SessionLoading />}><AdminPage /></Suspense>} />
           </Route>
-          <Route path="*" element={<SectionPage title="Сторінку не знайдено" />} />
+          <Route path="*" element={<SectionPage label="Сторінку не знайдено" />} />
         </Route>
       </Routes>
     </BrowserRouter>
